@@ -3,7 +3,7 @@ const { chromium } = require('playwright');
 (async () => {
   const b = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   const pg = await b.newPage({ viewport: { width: 640, height: 360 } });
-  await pg.goto('http://localhost:4173/?nominify'); await pg.waitForFunction(() => window.__rr && window.__rr.state === 'menu', null, { timeout: 120000 });
+  await pg.goto('http://localhost:4173/?nominify'); await pg.waitForFunction(() => window.__rr && window.__rr.ready, null, { timeout: 120000 });
   await pg.evaluate(() => { const g = window.__rr, F = g.flight; g.mode = 'flight'; F.start('nomade'); F.skip(); F.introT = 18.5; g.show('race'); F.autopilot = true; for (let i = 0; i < 20; i++) g.frame(); });
   const cdp = await pg.context().newCDPSession(pg);
   await cdp.send('HeapProfiler.enable'); await cdp.send('HeapProfiler.startSampling', { samplingInterval: 4096, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true });

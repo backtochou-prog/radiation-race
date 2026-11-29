@@ -5,7 +5,7 @@ const { chromium } = require('playwright');
   const b = await chromium.launch({ args: ['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader'] });
   const pg = await b.newPage({ viewport: { width: 1280, height: 720 } });
   const errs = []; pg.on('pageerror', e => errs.push(e.message));
-  await pg.goto('http://localhost:4173/'); await pg.waitForFunction(() => window.__rr && window.__rr.state === 'menu', null, { timeout: 60000 });
+  await pg.goto('http://localhost:4173/'); await pg.waitForFunction(() => window.__rr && window.__rr.ready, null, { timeout: 60000 });
   await pg.evaluate((s) => { const g = window.__rr; g.startRace(s); g.countdown = 0; g.show('race'); g.autopilot = new (g.ai.constructor)(1); g.autopilotHold = true; }, ship);
   const L = await pg.evaluate(() => window.__rr.track.length);
   const shots = [...(process.argv[4] ? JSON.parse(process.argv[4]) : [['orbital', 0.08], ['industrial', 0.42], ['choke', 0.425], ['biosphere', 0.78], ['habitat', 0.86]])];

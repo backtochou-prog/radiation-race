@@ -5,7 +5,7 @@ const { chromium } = require('playwright');
   const b = await chromium.launch({ args: ['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader'] });
   const pg = await b.newPage({ viewport: { width: 1280, height: 720 } });
   const errs = []; pg.on('pageerror', e => errs.push(e.message)); pg.on('console', m => m.type()==='error' && errs.push(m.text()));
-  await pg.goto('http://localhost:4173/'); await pg.waitForFunction(() => window.__rr && window.__rr.state === 'menu', null, { timeout: 90000 });
+  await pg.goto('http://localhost:4173/'); await pg.waitForFunction(() => window.__rr && window.__rr.ready, null, { timeout: 90000 });
   console.log('budget tris [hi, lo]', JSON.stringify(await pg.evaluate(() => window.__rr.world.forest.budget())));
   await pg.evaluate(() => { const g = window.__rr; g.startRace('nomade'); g.countdown = 0; g.show('race'); g.autopilot = new (g.ai.constructor)(1); g.autopilotHold = true; });
   const L = await pg.evaluate(() => window.__rr.track.length);

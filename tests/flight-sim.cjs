@@ -4,7 +4,7 @@ const { chromium } = require('playwright');
   const b = await chromium.launch({ args: ['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader'] });
   const pg = await b.newPage({ viewport: { width: 640, height: 360 } });
   const errs = []; pg.on('pageerror', e => errs.push(e.message)); pg.on('console', m => m.type() === 'error' && errs.push(m.text()));
-  await pg.goto('http://localhost:4173/'); await pg.waitForFunction(() => window.__rr && window.__rr.state === 'menu', null, { timeout: 90000 });
+  await pg.goto('http://localhost:4173/'); await pg.waitForFunction(() => window.__rr && window.__rr.ready, null, { timeout: 90000 });
   for (const ship of (process.argv[2] ? [process.argv[2]] : ['nomade', 'ark'])) {
     const res = await pg.evaluate((ship) => {
       const g = window.__rr; const F = g.flight; g.mode = 'flight'; g.chosen = ship; F.start(ship); F.skip(); F.introT = 18.5; g.show('race'); F.autopilot = true;

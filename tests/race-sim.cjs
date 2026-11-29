@@ -5,7 +5,7 @@ const { chromium } = require('playwright');
   const b = await chromium.launch({ args: ['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader'] });
   const pg = await b.newPage({ viewport: { width: 1280, height: 720 } });
   const errs = []; pg.on('pageerror', e => errs.push(e.message)); pg.on('console', m => m.type()==='error' && errs.push(m.text()));
-  await pg.goto('http://localhost:4173/'); await pg.waitForFunction(() => window.__rr && window.__rr.state === 'menu', null, { timeout: 60000 });
+  await pg.goto('http://localhost:4173/'); await pg.waitForFunction(() => window.__rr && window.__rr.ready, null, { timeout: 60000 });
   const runs = process.argv[2] ? +process.argv[2] : 1; const skill = process.argv[3] ? +process.argv[3] : 0.97;
   for (const ship of ['ark', 'nomade']) for (let k = 0; k < runs; k++) {
     const res = await pg.evaluate(([ship, skill]) => {

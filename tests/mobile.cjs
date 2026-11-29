@@ -5,7 +5,7 @@ const { chromium, devices } = require('playwright');
   const b = await chromium.launch({ args: ['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader'] });
   const ctx = await b.newContext({ ...devices['Pixel 7 landscape'] }); const pg = await ctx.newPage();
   const errs = []; pg.on('pageerror', e => errs.push(e.message));
-  await pg.goto('http://localhost:4173/'); await pg.waitForFunction(() => window.__rr && window.__rr.state === 'menu', null, { timeout: 90000 });
+  await pg.goto('http://localhost:4173/'); await pg.waitForFunction(() => window.__rr && window.__rr.ready, null, { timeout: 90000 });
   await pg.tap('[data-act=select]'); await pg.waitForTimeout(500);
   await pg.tap('.card[data-ship=ark]'); await pg.tap('[data-act=go]');
   await pg.waitForFunction(() => window.__rr.state === 'race', null, { timeout: 90000 });

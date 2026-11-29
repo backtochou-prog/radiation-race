@@ -8,7 +8,7 @@ const { chromium } = require('playwright'); const fs = require('fs'); const path
   const req = new Set(), bad = [], errs = [];
   pg.on('response', (r) => { const u = decodeURIComponent(r.url()); if (u.includes('/assets/textures/')) { req.add(u.split('/assets/textures/')[1]); if (r.status() >= 400) bad.push(u + ' ' + r.status()); } });
   pg.on('pageerror', e => errs.push(e.message)); pg.on('console', m => (m.type() === 'error' || /THREE\.|WebGL/.test(m.text())) && errs.push(m.text().slice(0, 200)));
-  await pg.goto('http://localhost:4173/'); await pg.waitForFunction(() => window.__rr && window.__rr.state === 'menu', null, { timeout: 90000 });
+  await pg.goto('http://localhost:4173/'); await pg.waitForFunction(() => window.__rr && window.__rr.ready, null, { timeout: 90000 });
   await pg.evaluate(() => { window.__rr.show('select'); }); await pg.waitForTimeout(2500); await pg.screenshot({ path: `${out}/tx-select.png` });
   const L = await pg.evaluate(() => window.__rr.track.length);
   for (const ship of ['ark', 'nomade']) {

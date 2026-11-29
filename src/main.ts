@@ -13,7 +13,7 @@ import { AIDriver } from './ai';
 import { Input } from './input';
 import { Sfx } from './audio';
 import { SpeedLines, Particles, Trail, Shockwaves, SheetBursts } from './effects';
-import { spriteSheet, iconUrl, setAnisotropy } from './texlib';
+import { spriteSheet, iconUrl, setAnisotropy, initKTX2, texturesIdle, texStats } from './texlib';
 import { shipOptions } from './ships';
 import { setSeason, Season } from './trees';
 import { FlightMode } from './flightmode';
@@ -31,6 +31,8 @@ class Game {
   track = new Track(); world!: World; input = new Input(); sfx = new Sfx();
   models: Record<ShipId, ShipModel> = {} as Record<ShipId, ShipModel>; previewModels: Record<ShipId, ShipModel> = {} as Record<ShipId, ShipModel>;
   state: State = 'menu'; chosen: ShipId = 'nomade';
+  /** true once init() has built every world and the HD textures are in (state alone starts as 'menu') */
+  ready = false;
   /** 'flight' = open-space Free Flight (main mode), 'race' = original Halo Run circuit */
   mode: 'flight' | 'race' = 'flight'; flight!: FlightMode; vr!: VRCockpit;
   get quality() { return store.data.settings.quality; }
@@ -50,6 +52,10 @@ class Game {
     const pm = new THREE.PMREMGenerator(this.renderer); const env = pm.fromScene(new RoomEnvironment(), 0.04).texture;
     this.scene.environment = env; this.scene.environmentIntensity = 0.35; this.preview.environment = env; this.preview.environmentIntensity = 0.8;
     setAnisotropy(this.renderer.capabilities.getMaxAnisotropy());
+    // HD KTX2 tier: 2K on desktop High quality; 1K on phones, standalone headsets (Quest) and Performance quality
+    const lowTier = store.data.settings.quality !== 'high' || matchMedia('(pointer:coarse)').matches || /OculusBrowser|Quest|Pico/i.test(navigator.userAgent);
+    const q = new URLSearchParams(location.search).get('tex'); // debug/compare: ?tex=png | high | low
+    if (q !== 'png') initKTX2(this.renderer, q === 'high' || q === 'low' ? q : lowTier ? 'low' : 'high', this.scene, this.preview);
     setSeason(store.data.settings.season as Season);
     this.world = new World(this.track, this.scene, store.data.settings.quality);
     this.scene.add(this.camera);
@@ -80,7 +86,6 @@ class Game {
     const [pa, pn] = await Promise.all([loadShip('ark'), loadShip('nomade')]);
     this.previewModels.ark = pa; this.previewModels.nomade = pn;
     pa.root.position.set(-5.5, 0, 0); pn.root.position.set(5.5, 0, 0); pn.root.scale.setScalar(1.5); this.preview.add(pa.root, pn.root);
-    $('#loading').classList.add('hidden');
     this.setupRace(this.chosen); // parks ships on the grid for menu flyby
     this.vr = new VRCockpit(this.renderer, this.scene, this.camera, this.sfx);
     this.vr.onExit = () => { this.vrPerf(false); if (this.flight.active && (this.state === 'race' || this.state === 'intro')) this.act('pause'); };
@@ -90,7 +95,9 @@ class Game {
     const vrLabel = () => { vrBtn.disabled = !this.vr.supported; vrBtn.textContent = this.vr.supported ? 'VR Cockpit (Quest)' : 'VR Cockpit · no headset detected'; };
     vrLabel(); document.addEventListener('vr-support', vrLabel);
     vrBtn.addEventListener('click', () => { if (!this.vr.supported) return; this.sfx.start(); this.mode = 'flight'; this.vr.enter(() => { this.vrPerf(true); this.flight.start(this.chosen); }).catch((e) => { console.warn('VR session failed', e); this.flash('VR session could not start'); }); });
-    this.show('menu');
+    await texturesIdle(15000); // every world (track, open space, ships) has requested its HD textures by now
+    $('#loading').classList.add('hidden');
+    this.show('menu'); this.ready = true;
     this.renderer.setAnimationLoop(() => this.frame());
   }
 
@@ -486,4 +493,5 @@ const game = new Game();
 game.init();
 // test/debug hook
 (window as unknown as { __rr: Game }).__rr = game;
+(window as unknown as { __tex: unknown }).__tex = texStats;
 (window as unknown as { __rrTrees: unknown }).__rrTrees = { buildSpecies, TREE_SPECIES, treeMaterials, exportSpeciesGLB };

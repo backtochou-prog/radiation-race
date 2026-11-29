@@ -157,7 +157,7 @@ export function buildArk(): ShipModel {
 let liveryTex: THREE.CanvasTexture | null = null;
 function livery() {
   if (liveryTex) return liveryTex;
-  const c = document.createElement('canvas'); c.width = c.height = 1024; const g = c.getContext('2d')!;
+  const c = document.createElement('canvas'); c.width = c.height = 2048; const g = c.getContext('2d')!; g.scale(2, 2); // authored in 1024 units, rendered at 2K
   let seed = 77; const R = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
   g.fillStyle = '#d9d2c4'; g.fillRect(0, 0, 1024, 1024);
   for (let i = 0; i < 3000; i++) { g.fillStyle = `rgba(${R() < 0.5 ? '120,110,95' : '255,250,240'},${R() * 0.08})`; g.fillRect(R() * 1024, R() * 1024, 2 + R() * 14, 2 + R() * 14); }
@@ -179,6 +179,9 @@ function livery() {
   for (let i = 0; i < 120; i++) { g.fillStyle = 'rgba(60,45,35,0.12)'; g.fillRect(R() * 1024, R() * 1024, 2, 20 + R() * 80); }
   // stencil-like hull markings
   g.fillStyle = 'rgba(30,30,30,0.7)'; for (let i = 0; i < 6; i++) g.fillRect(140 + i * 26, 700, 16, 34);
+  // full-resolution micro grime/speckle so the 2K livery holds up in close chase and cockpit views
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  for (let i = 0; i < 60000; i++) { const v = R(); g.fillStyle = v < 0.5 ? `rgba(40,34,30,${R() * 0.07})` : `rgba(255,252,245,${R() * 0.05})`; g.fillRect(R() * 2048, R() * 2048, 1 + R() * 2, 1 + R() * 2); }
   liveryTex = new THREE.CanvasTexture(c); liveryTex.colorSpace = THREE.SRGBColorSpace; liveryTex.wrapS = liveryTex.wrapT = THREE.RepeatWrapping; liveryTex.anisotropy = 8;
   return liveryTex;
 }

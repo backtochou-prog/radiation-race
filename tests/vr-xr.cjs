@@ -8,7 +8,7 @@ let fail = 0; const ok = (c, m) => { console.log(`${c ? 'PASS' : 'FAIL'} ${m}`);
   const pg = await b.newPage({ viewport: { width: 480, height: 270 } });
   const errs = []; pg.on('pageerror', (e) => errs.push(String(e))); pg.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); });
   await pg.addInitScript({ content: fs.readFileSync(IWER, 'utf8') + ';window.__dev = new IWER.XRDevice(IWER.metaQuest2); window.__dev.installRuntime({ forceInstall: true }); window.__dev.position.set(0, 1.2, 0);' });
-  await pg.goto('http://localhost:4173/'); await pg.waitForFunction(() => window.__rr && window.__rr.state === 'menu', null, { timeout: 120000 });
+  await pg.goto('http://localhost:4173/'); await pg.waitForFunction(() => window.__rr && window.__rr.ready, null, { timeout: 120000 });
   await pg.waitForTimeout(500);
   const ev = (f, a) => pg.evaluate(f, a);
   // wait for N rendered XR frames (software GL runs ~1-2 fps: fixed sleeps are unreliable)

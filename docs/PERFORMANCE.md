@@ -45,3 +45,18 @@ CPU times / counts / allocations are what these numbers show.
 - Missing a beacon at speed was hard to recover from: off-screen target behind you now pins to the left/right edge with a pulsing TURN AROUND, markers stay clear of the top HUD, and **Nav assist** (Settings; on by default for touch) gently steers toward the next beacon while the stick is idle (recovers 162° → 33° in 8 s at 330 m/s in the test).
 - Phone HUD: speed gauge moved top-left; throttle/ability bars hidden on touch (pedals + ABILITY button show them) so nothing sits over the ship.
 - Performance on Performance quality: 2 pooled point lights (was 4), half the exhaust particles, and **dynamic resolution** (pixel ratio drops in steps to 0.6× when frames run slower than 40 fps, recovers above 55 fps).
+
+## HD textures (KTX2)
+- `tools/hd_textures.py` synthesises genuine extra detail on top of the 768² library (Lanczos upscale + seeded, tileable
+  per-material micro-detail: metal grain/scratches, rock grain/cracks, bark fibres, moss clumps, water ripples, backdrop
+  stars; detail normals UDN-blended into the supplied normal maps). Planet maps become 2:1 (4096×2048 in the high tier).
+- `tools/encode_ktx2.mjs` (Basis Universal via `ktx2-encoder`, ETC1S; normal maps in normal-map mode, full mip chains)
+  writes two tiers to `public/assets/textures-ktx2/`:
+  - **high** — 2048² colour/normal/emissive/opacity (+1024² roughness/metal/AO): 31 MB download (PNG 768² library was 19 MB)
+  - **low** — 1024² everything: 14 MB; used on phones, Quest/Pico browsers and Performance quality
+- Runtime (`texlib.ts`): KTX2Loader (transcoder in `public/basis/`) → GPU-compressed formats (BC/ETC2/ASTC) = far less
+  VRAM than PNG RGBA; neutral placeholders are swapped in every material slot/uniform when each file arrives; PNG fallback
+  on any failure; the loading screen waits for textures. Debug/compare: `?tex=png|high|low`.
+- Verified: 188/188 library textures load as KTX2 in both tiers, 0 failures (`tests/texture-hd.cjs`).
+- Code-drawn textures raised too: Nomade livery 1024→2048 with full-res grime, habitat windows 4×, boost-pad chevrons 4×.
+- Not upgraded: VR cockpit kit textures (1024 PNG, loaded by the cockpit itself), sprite sheets and ship icons.

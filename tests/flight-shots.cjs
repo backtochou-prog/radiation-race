@@ -4,7 +4,7 @@ const { chromium } = require('playwright');
   const out = process.argv[2] || '/tmp/rrtest'; const ship = process.argv[3] || 'nomade';
   const b = await chromium.launch({ args: ['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader'] });
   const pg = await b.newPage({ viewport: { width: 1280, height: 720 } }); const errs = []; pg.on('pageerror', e => errs.push(e.message));
-  await pg.goto('http://localhost:4173/'); await pg.waitForFunction(() => window.__rr && window.__rr.state === 'menu', null, { timeout: 90000 });
+  await pg.goto('http://localhost:4173/'); await pg.waitForFunction(() => window.__rr && window.__rr.ready, null, { timeout: 90000 });
   await pg.screenshot({ path: `${out}/fl-menu.png`, timeout: 120000 });
   await pg.evaluate((s) => { const g = window.__rr; g.act('flight'); g.chosen = s; g.act('go'); }, ship);
   const shot = async (name, ms = 1500) => { await pg.waitForTimeout(ms); await pg.screenshot({ path: `${out}/fl-${ship}-${name}.png`, timeout: 120000 }); };

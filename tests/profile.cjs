@@ -4,7 +4,7 @@ const { chromium } = require('playwright');
 (async () => {
   const b = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--enable-precise-memory-info', '--js-flags=--expose-gc'] });
   const pg = await b.newPage({ viewport: { width: 960, height: 540 } });
-  await pg.goto('http://localhost:4173/'); await pg.waitForFunction(() => window.__rr && window.__rr.state === 'menu', null, { timeout: 120000 });
+  await pg.goto('http://localhost:4173/'); await pg.waitForFunction(() => window.__rr && window.__rr.ready, null, { timeout: 120000 });
   const res = await pg.evaluate(async () => {
     const g = window.__rr, F = g.flight; g.mode = 'flight'; g.chosen = 'nomade'; F.start('nomade'); F.skip(); F.introT = 18.5; g.show('race'); F.autopilot = true;
     // instrument

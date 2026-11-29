@@ -277,7 +277,7 @@ export class World {
     // waterfalls: 23 Water Foam as the falling-water mask
     const fallTex = tex('23_Water_Foam', 'Foam', [1, 2]);
     const fallMat = new THREE.MeshBasicMaterial({ color: '#cfefff', alphaMap: fallTex, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false });
-    this.animated.push((t) => { fallTex.offset.y = t * 1.5; });
+    this.animated.push((t) => { (fallMat.alphaMap || fallTex).offset.y = t * 1.5; }); // read the slot: KTX2 swaps the texture after load
     for (let k = 0; k < 4; k++) {
       const s = s0 + (s1 - s0) * (0.15 + k * 0.22);
       const fall = new THREE.Mesh(new THREE.PlaneGeometry(10, 26), fallMat); fall.applyMatrix4(T.matrix(s, -36, 7)); fall.rotateY(Math.PI / 2); this.group.add(fall);

@@ -4,7 +4,7 @@ const { chromium, devices } = require('playwright');
   const out = process.argv[2] || '/tmp/rrtest';
   const b = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   const ctx = await b.newContext({ ...devices['Pixel 7 landscape'] }); const pg = await ctx.newPage(); const errs = []; pg.on('pageerror', (e) => errs.push(e.message));
-  await pg.goto('http://localhost:4173/'); await pg.waitForFunction(() => window.__rr && window.__rr.state === 'menu', null, { timeout: 120000 });
+  await pg.goto('http://localhost:4173/'); await pg.waitForFunction(() => window.__rr && window.__rr.ready, null, { timeout: 120000 });
   const r = await pg.evaluate(() => {
     const g = window.__rr, F = g.flight; g.act('flight'); g.chosen = 'ark'; F.start('ark'); F.skip(); F.introT = 18.5; g.show('race'); document.querySelector('#fhud').classList.remove('intro');
     const p = F.player; const bc = F.fw.beacons[0].pos;
