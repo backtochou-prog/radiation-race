@@ -71,10 +71,16 @@
     <div class="sel-actions"><button data-act="restart" class="primary">Race again</button><button data-act="select">Change ship</button><button data-act="menu">Menu</button></div>
   </section>
   <div id="touch" class="hidden">
-    <div class="tleft"><button data-touch="left">◀</button><button data-touch="right">▶</button></div>
-    <div class="tright"><button data-touch="special" class="ts">ABL</button><button data-touch="brake">BRK</button><button data-touch="boost" class="tb">BOOST</button></div>
+    <div class="pedals">
+      <button data-touch="brake" class="pedal brake"><span>BRAKE</span></button>
+      <button data-touch="gas" class="pedal gas"><span>GAS</span></button>
+    </div>
+    <div class="tactions"><button data-touch="special" class="tact ts">ABILITY</button><button data-touch="boost" class="tact tb">BOOST</button></div>
+    <div id="stick" class="stick"><div id="knob" class="knob"></div></div>
     <button id="t-pause" class="tpause">II</button>
+    <button id="t-cam" class="tcam">CAM</button>
   </div>
+  <div id="rotate" class="rotate hidden">Turn your phone sideways to race</div>
   <div id="loading" class="loading">Assembling the Halo Run…</div>
 </div>
 <script type="module" src="./src/main.ts"></script>

@@ -8,7 +8,9 @@ npm run dev        # play
 npm run build      # production build → dist/
 ```
 
-Controls: W/S thrust & brake · A/D steer · S + steer = drift · Shift boost · Space ability · C camera · Esc pause. Touch controls appear on phones.
+Controls: W/S thrust & brake · A/D steer · S + steer = drift · Shift boost · Space ability · C camera · Esc pause.
+
+Phone (landscape): GAS and BRAKE pedals bottom-left, thumbstick (circle-in-circle) bottom-right for analog steering, BOOST and ABILITY above the stick, II pause and CAM top-left. Starting a race goes fullscreen and locks landscape where the browser allows.
 
 | | THE ARK | THE NOMADE |
 |---|---|---|
@@ -25,3 +27,7 @@ QA (needs Playwright): `npm run preview`, then `node tests/race-sim.cjs` (full a
 
 Six procedural species per `docs/refs/tree-collection-blueprint.png`, built in `src/trees.ts` from modular parts (trunk/roots, branches, foliage clusters with alpha leaf cards, vines, wisteria drapes, palm fronds, glowing Lumina caps) plus a ground set (shrubs, ferns, flowers, rocks, mushrooms).
 Instanced per variant/LOD with 3 shared materials (bark, leaf, glow), vertex-shader wind, distance LOD (hero ≤120 m, distant ≤900 m, ground plants ≤160 m). GLB exports of each species (LOD0+LOD1) are in `public/assets/trees/` (`node tests/export-trees.cjs`).
+
+## PBR texture library
+
+`public/assets/textures/` holds the RADIATION RACE PBR Texture Library v1 (1024² Albedo/Normal/Roughness/Metallic/AO, plus Opacity/Emissive where relevant). THE ARK uses sets 01 (hull), 02 (worn metal), 03 (technical panels), 04 (glass band) and 05 (emissive light strips). Sets 06–08 (ground, bark, foliage) are included but not wired in yet.

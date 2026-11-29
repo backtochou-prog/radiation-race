@@ -88,8 +88,14 @@ class Game {
     q.onchange = () => { S.quality = q.value as 'high'; store.save(); };
     vol.oninput = () => { S.volume = +vol.value; this.sfx.setVolume('master', S.volume); store.save(); };
     $('#t-pause').addEventListener('pointerdown', () => this.act(this.state === 'paused' ? 'resume' : 'pause'));
-    if (matchMedia('(pointer:coarse)').matches) document.body.classList.add('touch');
+    if (matchMedia('(pointer:coarse)').matches || 'ontouchstart' in window) document.body.classList.add('touch');
+    $('#t-cam').addEventListener('pointerdown', (e) => { e.preventDefault(); this.onKey('KeyC'); });
+    // touch-first niceties: unlock audio on first tap, try fullscreen + landscape when a race starts
+    addEventListener('pointerdown', () => this.sfx.start(), { once: true });
+    const orient = () => $('#rotate').classList.toggle('hidden', !(document.body.classList.contains('touch') && innerHeight > innerWidth && ['race', 'countdown', 'paused'].includes(this.state)));
+    addEventListener('resize', orient); this.orient = orient;
   }
+  orient: () => void = () => {};
   pick(id: ShipId) { this.chosen = id; document.querySelectorAll('.card').forEach((c) => c.classList.toggle('sel', (c as HTMLElement).dataset.ship === id)); this.sfx.blip(id === 'ark' ? 300 : 520, 0.1); }
   show(id: State) {
     for (const s of ['menu', 'settings', 'select', 'pause', 'results']) $('#' + s).classList.toggle('hidden', s !== (id === 'paused' ? 'pause' : id));
@@ -97,7 +103,7 @@ class Game {
     $('#hud').classList.toggle('hidden', !racing);
     $('#touch').classList.toggle('hidden', !(racing && document.body.classList.contains('touch')));
     $('#countdown').classList.toggle('hidden', id !== 'countdown');
-    this.state = id;
+    this.state = id; this.orient();
     if (id === 'menu') this.renderRecords();
     if (id === 'select') this.pick(this.chosen);
   }
@@ -110,12 +116,16 @@ class Game {
       case 'select': this.show('select'); break;
       case 'settings': this.show('settings'); break;
       case 'menu': this.setupRace(this.chosen); this.show('menu'); break;
-      case 'go': case 'restart': this.startRace(this.chosen); break;
+      case 'go': case 'restart': this.goFullscreen(); this.startRace(this.chosen); break;
       case 'pause': if (this.state === 'race' || this.state === 'countdown') { this.pausedFrom = this.state; this.show('paused'); } break;
       case 'resume': if (this.state === 'paused') { this.show(this.pausedFrom); this.clock.getDelta(); } break;
     }
   }
   pausedFrom: State = 'race';
+  goFullscreen() {
+    if (!document.body.classList.contains('touch') || document.fullscreenElement) return;
+    document.documentElement.requestFullscreen?.().then(() => (screen.orientation as unknown as { lock?: (o: string) => Promise<void> }).lock?.('landscape').catch(() => {})).catch(() => {});
+  }
   onKey(code: string) {
     this.sfx.start();
     if (code === 'Escape') { if (this.state === 'race' || this.state === 'countdown') this.act('pause'); else if (this.state === 'paused') this.act('resume'); else if (this.state === 'select' || this.state === 'settings') this.act('menu'); }

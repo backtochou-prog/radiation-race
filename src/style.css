@@ -55,12 +55,30 @@ select, input[type=range] { font: inherit; background: #0d1520; color: var(--ink
 #r-title.win { color: var(--or); } #r-title.lose { color: #8fa3bb; }
 .loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; letter-spacing: .3em; color: var(--dim); background: var(--bg); pointer-events: auto; }
 #touch { position: absolute; inset: 0; pointer-events: none; }
-#touch button { pointer-events: auto; min-width: 0; width: 76px; height: 76px; padding: 0; border-radius: 50%; clip-path: none; font-size: 15px; background: rgba(20, 30, 44, .55); touch-action: none; }
-#touch button.on { background: rgba(255, 122, 31, .55); }
-.tleft { position: absolute; left: 18px; bottom: 120px; display: flex; gap: 14px; }
-.tright { position: absolute; right: 18px; bottom: 120px; display: grid; grid-template-columns: 76px 76px; gap: 12px; }
-.tright .tb { grid-column: span 2; width: 164px !important; border-radius: 38px !important; }
-.tpause { position: absolute; top: 14px; left: 14px; width: 48px !important; height: 48px !important; }
+#touch button { pointer-events: auto; min-width: 0; padding: 0; clip-path: none; touch-action: none; -webkit-tap-highlight-color: transparent; font-size: 12px; letter-spacing: .12em; }
+#touch button.on { background: rgba(255, 122, 31, .55); border-color: var(--or); }
+.pedals { position: absolute; left: max(16px, env(safe-area-inset-left)); bottom: max(16px, env(safe-area-inset-bottom)); display: flex; align-items: flex-end; gap: 14px; }
+.pedal { width: 84px; height: 120px; border-radius: 18px; background: rgba(20, 30, 44, .6); border: 1px solid var(--line); display: flex; align-items: flex-end; justify-content: center; padding-bottom: 12px !important; }
+.pedal.gas { height: 150px; background: rgba(20, 44, 36, .6); }
+.pedal.gas.on { background: rgba(63, 230, 160, .45); border-color: #3fe6a0; }
+.pedal span { pointer-events: none; }
+.pedal::before { content: ''; position: absolute; width: 40px; height: 4px; margin-top: 18px; top: 0; border-top: 2px solid rgba(255,255,255,.25); border-bottom: 2px solid rgba(255,255,255,.25); height: 10px; }
+.pedal { position: relative; }
+.stick { position: absolute; right: max(26px, env(safe-area-inset-right)); bottom: max(22px, env(safe-area-inset-bottom)); width: 150px; height: 150px; border-radius: 50%; border: 2px solid rgba(219, 230, 242, .35); background: radial-gradient(circle, rgba(20,30,44,.35), rgba(20,30,44,.65)); pointer-events: auto; touch-action: none; display: flex; align-items: center; justify-content: center; }
+.stick.on { border-color: var(--cy); }
+.knob { width: 64px; height: 64px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #e8f2fb, #7d8ba0); box-shadow: 0 4px 14px rgba(0,0,0,.5); pointer-events: none; }
+.stick.on .knob { background: radial-gradient(circle at 35% 35%, #ffffff, var(--cy)); }
+.tactions { position: absolute; right: max(26px, env(safe-area-inset-right)); bottom: calc(max(22px, env(safe-area-inset-bottom)) + 166px); display: flex; gap: 10px; }
+.tact { width: 70px; height: 70px; border-radius: 50% !important; background: rgba(20, 30, 44, .6); }
+.tact.tb { background: rgba(70, 36, 14, .6); }
+.tact.ts { background: rgba(14, 46, 60, .6); }
+.tpause, .tcam { position: absolute; top: 12px; width: 46px; height: 46px; border-radius: 50% !important; background: rgba(20, 30, 44, .6); }
+.tpause { left: 12px; } .tcam { left: 66px; font-size: 10px !important; }
+.rotate { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: var(--bg); color: var(--ink); letter-spacing: .2em; font-size: 16px; text-align: center; padding: 30px; pointer-events: auto; z-index: 10; }
+body.touch #hud .hud-bottom { left: 50%; transform: translateX(-50%); bottom: 12px; }
+body.touch #hud .meters { width: 150px; }
+body.touch #minimap { top: 64px; width: 96px; height: 96px; }
+@media (max-height: 420px) { .pedal { width: 72px; height: 100px; } .pedal.gas { height: 124px; } .stick { width: 128px; height: 128px; } .knob { width: 54px; height: 54px; } .tactions { bottom: calc(max(16px, env(safe-area-inset-bottom)) + 140px); } .tact { width: 58px; height: 58px; font-size: 10px !important; } body.touch .speed b { font-size: 36px; } }
 @media (max-width: 760px) {
   .cards { flex-direction: row; } .card { padding: 10px; } .card h3 { font-size: 16px; } .card p { display: none; }
   .speed b { font-size: 44px; } .meters { width: 140px; } .hud-bottom { left: 50%; transform: translateX(-50%); bottom: 12px; }

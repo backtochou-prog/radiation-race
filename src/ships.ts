@@ -18,7 +18,7 @@ export interface ShipStats {
 
 export const SHIPS: Record<ShipId, ShipStats> = {
   ark: {
-    id: 'ark', name: 'THE ARK', tagline: 'Planetary Preservation Vessel: a living biosphere inside a bronze shell. Unstoppable once moving.',
+    id: 'ark', name: 'THE ARK', tagline: 'Planetary Preservation Vessel: a living biosphere inside a plated titanium shell. Unstoppable once moving.',
     maxSpeed: 98, accel: 17, brake: 30, turn: 50, grip: 1.6, drift: 1.0, mass: 2.2, boostMul: 1.3, boostDrain: 24, radius: 3.6,
     special: 'ENERGY SHIELD', specialDesc: 'Energy field: shrugs off impacts, smashes debris', specialCooldown: 13, specialDuration: 4,
     camBack: 17, camUp: 6.5, cockpit: new THREE.Vector3(0, 1.6, -3.2),
@@ -40,6 +40,24 @@ export const SHIPS: Record<ShipId, ShipStats> = {
 };
 
 const ORANGE = new THREE.Color('#ff7a1f');
+
+/** RADIATION RACE PBR Texture Library v1 (public/assets/textures). Cached so preview + race ships share GPU textures. */
+const texLoader = new THREE.TextureLoader(); const texCache = new Map<string, THREE.Texture>();
+function libTex(set: string, map: string, repeat: [number, number], srgb = false) {
+  const key = `${set}/${map}/${repeat.join('x')}`; let t = texCache.get(key);
+  if (!t) {
+    t = texLoader.load(`./assets/textures/${set}/${map}.png`); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(...repeat); t.anisotropy = 8;
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace; texCache.set(key, t);
+  }
+  return t;
+}
+/** Full PBR material from a library set: Albedo, Normal, Roughness, Metallic, AO. */
+function pbr(set: string, repeat: [number, number], extra: THREE.MeshStandardMaterialParameters = {}) {
+  return new THREE.MeshStandardMaterial({
+    map: libTex(set, 'Albedo', repeat, true), normalMap: libTex(set, 'Normal', repeat), roughnessMap: libTex(set, 'Roughness', repeat),
+    metalnessMap: libTex(set, 'Metallic', repeat), aoMap: libTex(set, 'AO', repeat), metalness: 1, roughness: 1, aoMapIntensity: 0.8, ...extra,
+  });
+}
 
 function engineMat() { return new THREE.MeshStandardMaterial({ color: '#2a1408', emissive: ORANGE, emissiveIntensity: 3.2, roughness: 0.4 }); }
 
@@ -71,18 +89,20 @@ function shieldMesh(r: number, color: string) {
  *  rings of orange running lights and multi-ring fusion drives at the stern. */
 export function buildArk(): ShipModel {
   const root = new THREE.Group(); const flames: THREE.Mesh[] = [];
-  const hullTex = panelTexture('#8a6c52', 3, 10); hullTex.repeat.set(8, 2);
-  const hull = new THREE.MeshStandardMaterial({ color: '#b08a66', map: hullTex, metalness: 0.75, roughness: 0.45 });
-  const darkTex = panelTexture('#3a4250', 9, 8); darkTex.repeat.set(10, 1);
-  const dark = new THREE.MeshStandardMaterial({ color: '#4a5363', map: darkTex, metalness: 0.85, roughness: 0.5 });
-  const steel = new THREE.MeshStandardMaterial({ color: '#a7b0bc', metalness: 1, roughness: 0.25 });
+  // materials from the PBR library: 01 hull plates, 03 technical panels, 02 worn metal
+  const hull = pbr('01_Ark_Hull_Plates', [10, 3], { normalScale: new THREE.Vector2(0.8, 0.8) });
+  const dark = pbr('03_Technical_Panels', [14, 1]);
+  const steel = pbr('02_Worn_Metal', [2, 2]);
   const glow = engineMat();
   const lathe = (pts: [number, number][], mat: THREE.Material, seg = 64) => { const m = new THREE.Mesh(new THREE.LatheGeometry(pts.map(([x, y]) => new THREE.Vector2(x, y)), seg), mat); root.add(m); return m; };
   // lower hull (bowl) and infrastructure ring
   lathe([[0.01, -1.05], [1.4, -1.0], [2.8, -0.8], [3.7, -0.45], [4.05, -0.15], [4.1, 0.0]], hull);
   lathe([[4.1, 0.0], [4.15, 0.12], [3.95, 0.18]], dark);
   // biosphere band: glass wall between lower and upper hull
-  const glass = new THREE.MeshBasicMaterial({ color: '#7fc8e8', transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false });
+  // 04 glass dome: lattice albedo + opacity + emissive glints
+  const glass = new THREE.MeshStandardMaterial({ map: libTex('04_Glass_Dome', 'Albedo', [12, 1], true), alphaMap: libTex('04_Glass_Dome', 'Opacity', [12, 1]), normalMap: libTex('04_Glass_Dome', 'Normal', [12, 1]),
+    roughnessMap: libTex('04_Glass_Dome', 'Roughness', [12, 1]), emissiveMap: libTex('04_Glass_Dome', 'Emissive', [12, 1], true), emissive: '#7fd0ff', emissiveIntensity: 0.25,
+    transparent: true, opacity: 0.55, roughness: 1, metalness: 0.1, side: THREE.DoubleSide, depthWrite: false });
   lathe([[3.95, 0.18], [4.02, 0.5], [3.9, 0.85], [3.6, 1.0]], glass);
   // interior: forest floor ring, lake, tiny trees, waterfalls, central core column
   const floor = new THREE.Mesh(new THREE.RingGeometry(1.0, 3.9, 64), new THREE.MeshStandardMaterial({ color: '#2f5a26', roughness: 1 })); floor.rotation.x = -Math.PI / 2; floor.position.y = 0.2; root.add(floor);
@@ -115,6 +135,10 @@ export function buildArk(): ShipModel {
   const lm = new THREE.Matrix4(), lq = new THREE.Quaternion();
   for (const [r, y, n] of rings) for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2; lq.setFromAxisAngle(new THREE.Vector3(0, 1, 0), a + Math.PI / 2); lm.compose(new THREE.Vector3(Math.sin(a) * r, y, Math.cos(a) * r), lq, new THREE.Vector3(1, 1, 1)); lights.setMatrixAt(li++, lm); }
   root.add(lights);
+  // 05 emissive light strips: window bands wrapping the lower hull and the systems ring
+  const stripMat = new THREE.MeshStandardMaterial({ map: libTex('05_Emissive_Light_Strips', 'Albedo', [16, 1], true), emissiveMap: libTex('05_Emissive_Light_Strips', 'Emissive', [16, 1], true), emissive: '#ffffff', emissiveIntensity: 2.2, roughness: 0.6, metalness: 0.3 });
+  const band = (r0: number, r1: number, y0: number, y1: number) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(r1, r0, y1 - y0, 96, 1, true), stripMat); m.position.y = (y0 + y1) / 2; root.add(m); };
+  band(3.86, 3.98, -0.38, -0.22); band(3.62, 3.78, -0.62, -0.48);
   // docking ring on the port side (blueprint detail)
   const dock = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.09, 8, 24), steel); dock.position.set(-4.35, 0.05, -1.2); dock.rotation.x = Math.PI / 2; root.add(dock);
   const arm = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.1, 0.18), steel); arm.position.set(-4.05, 0.05, -1.1); arm.rotation.y = 0.25; root.add(arm);
