@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#03060c" />
+<title>RADIATION RACE</title>
+<link rel="stylesheet" href="./src/style.css" />
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="ui">
+  <section id="menu" class="screen">
+    <div class="brand"><span class="hazard"></span><h1>RADIATION<br/>RACE</h1><p class="sub">THE HALO RUN · 3 LAPS · 1 RIVAL</p></div>
+    <nav class="stack">
+      <button data-act="select" class="primary">Race</button>
+      <button data-act="settings">Settings</button>
+    </nav>
+    <div id="records" class="records"></div>
+    <p class="keys">W/S thrust · A/D steer · SHIFT boost · SPACE ability · C camera · ESC pause</p>
+  </section>
+  <section id="settings" class="screen panel hidden">
+    <h2>Settings</h2>
+    <label>Camera <select id="set-camera"><option value="chase">Third person</option><option value="cockpit">Cockpit</option></select></label>
+    <label>Graphics <select id="set-quality"><option value="high">High (bloom)</option><option value="low">Performance</option></select></label>
+    <label>Volume <input id="set-volume" type="range" min="0" max="1" step="0.05" /></label>
+    <button data-act="menu" class="primary">Back</button>
+  </section>
+  <section id="select" class="screen hidden">
+    <h2 class="sel-title">Choose your craft</h2>
+    <div class="cards">
+      <article class="card" data-ship="ark"></article>
+      <article class="card" data-ship="nomade"></article>
+    </div>
+    <div class="sel-actions"><button data-act="menu">Back</button><button data-act="go" class="primary">Launch</button></div>
+  </section>
+  <section id="hud" class="hidden">
+    <div class="hud-top">
+      <div class="chip"><small>LAP</small><b id="h-lap">1/3</b></div>
+      <div class="chip"><small>POS</small><b id="h-pos">1st</b></div>
+      <div class="chip"><small>TIME</small><b id="h-time">0:00.00</b></div>
+      <div class="chip"><small>GAP</small><b id="h-gap">+0.0</b></div>
+    </div>
+    <div id="h-section" class="section-name"></div>
+    <div id="h-flash" class="flash"></div>
+    <canvas id="minimap" width="160" height="160"></canvas>
+    <div class="hud-bottom">
+      <div class="speed"><b id="h-speed">0</b><small>M/S</small></div>
+      <div class="meters">
+        <div class="meter"><small>BOOST</small><div class="bar"><i id="h-boost"></i></div></div>
+        <div class="meter"><small id="h-spname">ABILITY</small><div class="bar sp"><i id="h-special"></i></div></div>
+      </div>
+    </div>
+  </section>
+  <div id="countdown" class="countdown hidden"></div>
+  <section id="pause" class="screen panel hidden">
+    <h2>Paused</h2>
+    <button data-act="resume" class="primary">Resume</button>
+    <button data-act="restart">Restart race</button>
+    <button data-act="select">Change ship</button>
+    <button data-act="menu">Main menu</button>
+  </section>
+  <section id="results" class="screen panel hidden">
+    <h2 id="r-title">Victory</h2>
+    <p id="r-sub" class="sub"></p>
+    <table id="r-table"></table>
+    <div class="sel-actions"><button data-act="restart" class="primary">Race again</button><button data-act="select">Change ship</button><button data-act="menu">Menu</button></div>
+  </section>
+  <div id="touch" class="hidden">
+    <div class="tleft"><button data-touch="left">◀</button><button data-touch="right">▶</button></div>
+    <div class="tright"><button data-touch="special" class="ts">ABL</button><button data-touch="brake">BRK</button><button data-touch="boost" class="tb">BOOST</button></div>
+    <button id="t-pause" class="tpause">II</button>
+  </div>
+  <div id="loading" class="loading">Assembling the Halo Run…</div>
+</div>
+<script type="module" src="./src/main.ts"></script>
+</body>
+</html>
