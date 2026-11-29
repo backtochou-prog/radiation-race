@@ -1,0 +1,26 @@
+PASS menu offers "VR Cockpit (Quest)" under the emulated Quest 2
+PASS cockpit GLB loaded
+PASS free flight started in the guided intro (intro)
+PASS recenter puts the head on the seated eye point (error 3.6 cm)
+PASS right controller placed on the flight stick (0.0 cm)
+PASS stick glows as interactable when the hand is near (0.80)
+PASS grip/squeeze grabs the right flight stick
+PASS grab haptic pulse fired (api: hapticActuators.pulse, pulses 1)
+PASS moving the grabbed stick right yaws right (input 0.69)
+PASS pushing it forward pitches nose-down (input -0.52)
+PASS virtual stick follows the hand (tilt -0.31 rad)
+PASS released stick springs back to centre (x 0.00)
+PASS throttle lever pushed forward and stays there after release (0.90)
+PASS throttle lever accelerates the ship (+57.8 m/s in 2 s, thrust)
+  dbg after 2nd squeeze {"grabbed":"throttle","squeeze":true,"hands":[null,null,"left"],"d":2.8515639319958877e-8}
+PASS throttle pulled behind the detent brakes (lever -0.80, brake 1.00)
+PASS touching a dashboard button presses it (3 press)
+  dbg ray {"dist":0.33606792639256067,"angleDeg":0.000003912770559206153,"rayLocalQ":[-0.4427576317158633,0.07664166731077204,4.882248355597696e-10,0.893359801193889],"devQ":[-0.44275766611099243,0.07664167135953903,0,0.8933597803115845]}
+PASS controller ray hovers the CAM button (cam)
+PASS trigger on CAM switches cockpit → external view (external)
+PASS impact sends a stronger pulse to both controllers (2)
+PASS simplified layout (simple): thumbstick yaws (-1.00), trigger thrusts (1.00)
+PASS leaving VR restores the desktop camera and renderer
+PASS game pauses on VR exit (paused)
+PASS no page errors ()
+EXIT 0

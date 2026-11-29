@@ -8,13 +8,14 @@ import { Input } from './input';
 import { Sfx } from './audio';
 import { Particles, SpeedLines, Trail } from './effects';
 import { store, fmt } from './storage';
+import type { VRCockpit } from './vr';
 
 /** What FlightMode needs from the game shell (kept narrow so race mode stays untouched). */
 export interface FlightHost {
   scene: THREE.Scene; camera: THREE.PerspectiveCamera; track: Track; world: World; input: Input; sfx: Sfx;
   models: Record<ShipId, ShipModel>; particles: Particles; smoke: Particles; exhaust: Particles; speedLines: SpeedLines;
   trails: Record<ShipId, Trail[]>; camMode: 'chase' | 'cockpit'; state: string; quality: 'high' | 'low';
-  show(id: string): void; flash(text: string, dur?: number): void;
+  show(id: string): void; flash(text: string, dur?: number): void; vr?: VRCockpit;
 }
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector(s) as T;
@@ -28,8 +29,9 @@ export class FlightMode {
   time = 0; introT = 0; physics = false; acc = 0; seed = 0; camPos = new THREE.Vector3(); camOff = new THREE.Vector3(); camUp = new THREE.Vector3(0, 1, 0); look = new THREE.Vector3();
   introS = 0; rivalFinished = false; done = false; private lastStateLabel = ''; private captionIdx = -1; private gauge: CanvasRenderingContext2D;
   autopilot = false; // QA hook: player flown by the AI pilot
+  private eyeTmp = new THREE.Vector3();
 
-  constructor(private g: FlightHost) {
+  constructor(public g: FlightHost) {
     this.fw = new FlightWorld(g.track, g.scene, g.quality);
     this.gauge = $<HTMLCanvasElement>('#f-gauge').getContext('2d')!;
     $('#f-skip').addEventListener('pointerdown', (e) => { e.preventDefault(); this.skip(); });
@@ -80,11 +82,14 @@ export class FlightMode {
       if (this.physics) { this.acc += dt; while (this.acc >= DT) { this.step(DT); this.acc -= DT; } this.time += st === 'race' ? dt : 0; }
       else { this.rival.pos.copy(this.formation()); this.rival.quat.copy(this.player.quat); this.rival.vel.copy(this.player.vel); }
     }
-    this.fw.update(t, this.g.camera.position, this.player.speed);
-    this.g.world.update(t, t); this.g.world.forest.update(t, this.g.camera.position, dt);
-    this.g.world.skyGroup.position.copy(this.g.camera.position);
+    const vr = this.g.vr?.presenting ? this.g.vr : null;
+    // in VR the head is (by construction) at the ship: use the ship's current position so dust/sky never lag a frame
+    const eye = vr ? this.eyeTmp.copy(this.player.pos) : this.g.camera.position;
+    this.fw.update(t, eye, this.player.speed);
+    this.g.world.update(t, t); this.g.world.forest.update(t, eye, dt);
+    this.g.world.skyGroup.position.copy(eye);
     if (st !== 'paused') { this.placeShip(this.player, t, dt); this.placeShip(this.rival, t, dt); this.g.particles.update(dt); this.g.smoke.update(dt); this.g.exhaust.update(dt); }
-    this.camera(dt, t);
+    if (vr) { vr.update(dt, this, t); this.g.speedLines.obj.visible = false; } else { this.camera(dt, t); this.g.speedLines.obj.visible = true; }
     const p = this.player; const v = p.speed;
     this.g.speedLines.setColor(p.overdrive ? '#ffb070' : v > p.danger ? '#ffd0c0' : '#cfefff');
     this.g.speedLines.update(st === 'paused' ? 0 : dt, running ? Math.min(220, v * 0.32) : 0, v > p.danger || p.overdrive);
@@ -99,8 +104,8 @@ export class FlightMode {
     const id = this.player.id; const name = SHIPS[id].name;
     const caps = [[0, `${name} · ${id === 'ark' ? 'Planetary Preservation Vessel' : 'Light Explorer'}`], [4.5, id === 'ark' ? 'Multi-ring fusion drives online' : 'Twin pod engines online'], [9, 'Approaching the Halo System'], [INTRO.hand0, 'Taking the controls — hold W to build speed, release to coast']] as [number, string][];
     let ci = 0; caps.forEach(([at], i) => { if (t >= at) ci = i; });
-    if (ci !== this.captionIdx) { this.captionIdx = ci; const c = $('#f-caption'); c.classList.remove('show'); void c.offsetWidth; c.textContent = caps[ci][1]; c.classList.add('show'); }
-    if (t >= INTRO.end) { $('#fhud').classList.remove('intro'); this.g.show('race'); this.g.flash('MANUAL FLIGHT ENGAGED', 2.2); this.g.sfx.lap(false); }
+    if (ci !== this.captionIdx) { this.captionIdx = ci; const c = $('#f-caption'); c.classList.remove('show'); void c.offsetWidth; c.textContent = caps[ci][1]; c.classList.add('show'); if (this.g.vr) { this.g.vr.caption = caps[ci][1]; setTimeout(() => { if (this.g.vr) this.g.vr.caption = ''; }, 4200); } }
+    if (t >= INTRO.end) { $('#fhud').classList.remove('intro'); this.g.show('race'); this.g.flash('MANUAL FLIGHT ENGAGED', 2.2); this.g.vr?.toast('MANUAL FLIGHT ENGAGED'); this.g.sfx.lap(false); }
   }
 
   /** Fixed-timestep simulation: inputs (with intro handover blend), AI, physics, beacons, ship contact. */
@@ -109,7 +114,8 @@ export class FlightMode {
     const target = (b: FlightBody) => this.navTarget(b);
     // player input: manual, blended with the guide during the handover window
     const w = this.g.state === 'intro' ? smooth((this.introT - INTRO.hand0) / (INTRO.hand1 - INTRO.hand0)) : 1;
-    const manual: FlightInput = this.autopilot || p.finished ? noInput() : this.g.input.readFlight(dt);
+    const kb = this.g.input.readFlight(dt); const vrIn = this.g.vr?.readFlight() ?? null;
+    const manual: FlightInput = this.autopilot || p.finished ? noInput() : vrIn ? { throttle: Math.max(vrIn.throttle, kb.throttle), brake: Math.max(vrIn.brake, kb.brake), yaw: THREE.MathUtils.clamp(vrIn.yaw + kb.yaw, -1, 1), pitch: THREE.MathUtils.clamp(vrIn.pitch + kb.pitch, -1, 1), special: vrIn.special || kb.special } : kb;
     if (this.autopilot || p.finished || w < 1) {
       this.helper.drive(p, target(p), F.spheres, 0, this.inTunnel(p)); const a = p.input; const b = this.autopilot || p.finished ? a : manual;
       const k = this.autopilot || p.finished ? 0 : w;
@@ -153,11 +159,11 @@ export class FlightMode {
   private events(b: FlightBody) {
     const g = this.g;
     for (const e of b.events) {
-      if (e.type === 'hit') { this.sparks(b, 12 + Math.round(e.severity * 50)); if (b.isPlayer) { g.sfx.hit(e.severity, b.id === 'ark'); $('#f-vig').className = 'vignette hit'; setTimeout(() => ($('#f-vig').className = 'vignette'), 220); } }
+      if (e.type === 'hit') { this.sparks(b, 12 + Math.round(e.severity * 50)); if (b.isPlayer) { g.vr?.impact(e.severity); g.sfx.hit(e.severity, b.id === 'ark'); $('#f-vig').className = 'vignette hit'; setTimeout(() => ($('#f-vig').className = 'vignette'), 220); } }
       if (!b.isPlayer) { if (e.type === 'finish') { this.rivalFinished = true; g.flash(`${SHIPS[b.id].name} REACHED THE HALO GATE`, 2.5); } continue; }
-      if (e.type === 'special') { g.flash(b.id === 'ark' ? 'ENERGY SHIELD' : 'OVERDRIVE', 1); b.id === 'ark' ? g.sfx.shield() : g.sfx.overdrive(); }
+      if (e.type === 'special') { g.vr?.haptic('both', 0.6, 120); g.flash(b.id === 'ark' ? 'ENERGY SHIELD' : 'OVERDRIVE', 1); b.id === 'ark' ? g.sfx.shield() : g.sfx.overdrive(); }
       if (e.type === 'danger') g.sfx.tone(b.speed > b.danger * 1.3 ? 1250 : 940, 0.07, 'square', 0.07);
-      if (e.type === 'beacon' && b.beacon < this.fw.beacons.length) { g.flash(`BEACON ${b.beacon}/${this.fw.beacons.length} · NEXT: ${this.fw.beacons[b.beacon].name.toUpperCase()}`, 1.6); g.sfx.checkpoint(); }
+      if (e.type === 'beacon' && b.beacon < this.fw.beacons.length) { g.flash(`BEACON ${b.beacon}/${this.fw.beacons.length} · NEXT: ${this.fw.beacons[b.beacon].name.toUpperCase()}`, 1.6); g.sfx.checkpoint(); g.vr?.toast(`BEACON ${b.beacon} · NEXT ${this.fw.beacons[b.beacon].name.toUpperCase()}`); g.vr?.haptic('both', 0.35, 60); }
       if (e.type === 'finish') this.finish();
     }
     b.events.length = 0;

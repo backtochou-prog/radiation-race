@@ -17,6 +17,7 @@ import { spriteSheet, iconUrl, setAnisotropy } from './texlib';
 import { shipOptions } from './ships';
 import { setSeason, Season } from './trees';
 import { FlightMode } from './flightmode';
+import { VRCockpit } from './vr';
 import { store, fmt } from './storage';
 
 type State = 'menu' | 'settings' | 'select' | 'intro' | 'countdown' | 'race' | 'paused' | 'results';
@@ -31,7 +32,7 @@ class Game {
   models: Record<ShipId, ShipModel> = {} as Record<ShipId, ShipModel>; previewModels: Record<ShipId, ShipModel> = {} as Record<ShipId, ShipModel>;
   state: State = 'menu'; chosen: ShipId = 'nomade';
   /** 'flight' = open-space Free Flight (main mode), 'race' = original Halo Run circuit */
-  mode: 'flight' | 'race' = 'flight'; flight!: FlightMode;
+  mode: 'flight' | 'race' = 'flight'; flight!: FlightMode; vr!: VRCockpit;
   get quality() { return store.data.settings.quality; }
   player!: Racer; rival!: Racer; ai = new AIDriver(0.85); autopilot: AIDriver | null = null;
   raceTime = 0; countdown = 0; acc = 0; clock = new THREE.Clock(); t = 0;
@@ -81,7 +82,13 @@ class Game {
     pa.root.position.set(-5.5, 0, 0); pn.root.position.set(5.5, 0, 0); pn.root.scale.setScalar(1.5); this.preview.add(pa.root, pn.root);
     $('#loading').classList.add('hidden');
     this.setupRace(this.chosen); // parks ships on the grid for menu flyby
+    this.vr = new VRCockpit(this.renderer, this.scene, this.camera, this.sfx);
+    this.vr.onExit = () => { this.vrPerf(false); if (this.flight.active && (this.state === 'race' || this.state === 'intro')) this.act('pause'); };
     this.flight = new FlightMode(this as never);
+    const vrBtn = $<HTMLButtonElement>('#vr-btn');
+    const vrLabel = () => { vrBtn.disabled = !this.vr.supported; vrBtn.textContent = this.vr.supported ? 'VR Cockpit (Quest)' : 'VR Cockpit · no headset detected'; };
+    vrLabel(); document.addEventListener('vr-support', vrLabel);
+    vrBtn.addEventListener('click', () => { if (!this.vr.supported) return; this.sfx.start(); this.mode = 'flight'; this.vr.enter(() => { this.vrPerf(true); this.flight.start(this.chosen); }).catch((e) => { console.warn('VR session failed', e); this.flash('VR session could not start'); }); });
     this.show('menu');
     this.renderer.setAnimationLoop(() => this.frame());
   }
@@ -114,6 +121,11 @@ class Game {
     addEventListener('pointerdown', () => this.sfx.start(), { once: true });
     const orient = () => $('#rotate').classList.toggle('hidden', !(document.body.classList.contains('touch') && innerHeight > innerWidth && ['race', 'countdown', 'paused', 'intro'].includes(this.state)));
     addEventListener('resize', orient); this.orient = orient;
+  }
+  /** Quest 2 budget while presenting: shorter forest LOD/cull ranges, fewer exhaust particles (post-processing is already skipped). */
+  vrPerf(on: boolean) {
+    const f = this.world.forest; f.hiDist = on ? 45 : store.data.settings.quality === 'high' ? 120 : 70; f.farDist = on ? 450 : store.data.settings.quality === 'high' ? 900 : 600;
+    this.smoke.points.visible = !on || true; this.renderer.setPixelRatio(on ? 1 : Math.min(devicePixelRatio, matchMedia('(pointer:coarse)').matches ? 1.25 : 1.75));
   }
   orient: () => void = () => {};
   pick(id: ShipId) { this.chosen = id; document.querySelectorAll('.card').forEach((c) => c.classList.toggle('sel', (c as HTMLElement).dataset.ship === id)); this.sfx.blip(id === 'ark' ? 300 : 520, 0.1); }
@@ -403,7 +415,8 @@ class Game {
       this.flight.frame(dt, t);
       if (this.flashT > 0 && (this.flashT -= dt) <= 0) $('#h-flash2').classList.remove('show');
       this.renderPass.scene = this.scene; this.renderPass.camera = this.camera; this.renderer.info.reset();
-      if (store.data.settings.quality === 'high') this.composer.render(); else this.renderer.render(this.scene, this.camera);
+      // WebXR: no post-processing (composer can't render stereo; also too costly on Quest 2)
+      if (store.data.settings.quality === 'high' && !this.renderer.xr.isPresenting) this.composer.render(); else this.renderer.render(this.scene, this.camera);
       return;
     }
     this.world.skyGroup.position.copy(this.camera.position);

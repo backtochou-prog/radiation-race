@@ -23,6 +23,33 @@ Optional models: drop `ark.glb` / `nomade.glb` into `public/assets/ships/`.
 
 QA (needs Playwright): `npm run preview`, then `node tests/race-sim.cjs` (full autopiloted races, both ships) and `node tests/shots.cjs <ship> <outdir>`.
 
+
+## Free Flight (main mode)
+
+Guided cinematic opening → handover → open-space flight through the Halo system (ring station, asteroid fields, refinery, ice moon, gas giant, pulsar; the original track world is now a landmark cluster). Fly 9 beacons — including a run *through* the Industrial Corridor — and beat the AI to the Halo Gate, or just explore.
+
+**Throttle mastery.** Hold W to keep adding thrust (it weakens as you get faster), release to coast on momentum, re-apply to build again. There is no hard cap: drag rises with speed, and handling falls off (turn rate ∝ 1/(1+(v/handleV)²), momentum lags the nose). Past each ship's handling LIMIT the hull buffets and steering degrades further — the gauge, banner, audio and vignette warn you.
+
+| | Ark | Nomade |
+|---|---|---|
+| thrust / knee | 62 / 520 | 100 / 300 |
+| handling limit | 400 m/s | 330 m/s |
+| feel | slow to build, carries speed, stable | explosive, sharp slow, slides & twitches fast |
+
+Controls: W thrust · S brake → reverse · A/D yaw · R/F or mouse (click to capture) pitch · Shift/Space ability · C cockpit · Esc pause · Enter skip intro. Touch: GAS/BRAKE pedals, stick (X yaw, Y pitch), ABILITY.
+
+## VR cockpit (Meta Quest 2, WebXR)
+
+Menu → **VR Cockpit (Quest)** (needs a WebXR browser such as Quest Browser over HTTPS). Built on `public/assets/vr/Nomade_Quest2_Cockpit.glb`.
+- Seated eye point, **RECENTER** button (also Y/left-B) for seated calibration.
+- Grip/squeeze grabs the **two flight sticks** (left/right = yaw, forward/back = pitch, twist adds yaw) and the **throttle lever** (forward = thrust, behind the detent = brake/reverse; it stays where you leave it). Controls glow when a hand is in reach.
+- Tactile panel (touch it, or point + trigger): CAM (cockpit ↔ external), RECENTER, ABILITY, LAYOUT (physical ↔ simple: right trigger thrust, left trigger brake, right stick yaw/pitch), COMFORT (vignette off/low/med/high + reduced turning), EXIT VR. A/X = ability, B = camera.
+- Live instrument screens (speed gauge, throttle/brake, radar, engine strain, ability), projected HUD and a holographic nav arrow.
+- Haptics via `hapticActuators[0].pulse` / `vibrationActuator` (feature-detected): grab, button, beacon, ability, impacts (stronger), rate-limited engine rumble while accelerating/over the limit.
+- Comfort: horizon-stable cockpit (no roll), vibration applied to cockpit geometry not the head, adjustable vignette, no camera shake, no post-processing in XR.
+
+QA: `node tests/flight-sim.cjs`, `node tests/flight-shots.cjs`, `node tests/vr-xr.cjs` (IWER Quest 2 **emulator** — logic only, not headset performance).
+
 ## Tree collection (Biosphere Passage)
 
 Six procedural species per `docs/refs/tree-collection-blueprint.png`, built in `src/trees.ts` from modular parts (trunk/roots, branches, foliage clusters with alpha leaf cards, vines, wisteria drapes, palm fronds, glowing Lumina caps) plus a ground set (shrubs, ferns, flowers, rocks, mushrooms).

@@ -153,3 +153,5 @@ body.flightmode #touch .tb { display: none; }
 body.touch #fhud .fdash { left: 50%; transform: translateX(-50%) scale(.72); transform-origin: bottom center; bottom: 0; }
 body.touch #fhud .ftop .chip.wide b { font-size: 11px; }
 @media (max-width: 760px) { .fgauge { transform: scale(.8); transform-origin: bottom left; } }
+
+.vrb:disabled { opacity: .45; cursor: default; }
