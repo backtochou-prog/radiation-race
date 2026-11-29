@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Track, PLANET_RADIUS, SECTION_BOUNDS, rng, Obstacle, CHOKES } from './track';
+import { Forest, bioGround, groundTexture } from './trees';
 import { planetTextures, stripeTexture, glowSprite, panelTexture, chevronTexture, windowTexture } from './textures';
 
 /** Builds a partial tube (arc from a0..a1 radians, 0 = right, PI/2 = up) along the track. */
@@ -47,7 +48,7 @@ export class World {
   obstacleMeshes = new Map<number, { mesh: THREE.InstancedMesh; i: number; m: THREE.Matrix4 }>();
   private animated: ((t: number) => void)[] = [];
   private gateMats: THREE.MeshStandardMaterial[] = [];
-  hemi!: THREE.HemisphereLight;
+  hemi!: THREE.HemisphereLight; forest!: Forest;
   private cpArches: { mesh: THREE.Mesh; mat: THREE.MeshStandardMaterial; base: THREE.Vector3; t: number }[] = [];
   private sweepers: { o: Obstacle; mesh: THREE.InstancedMesh; i: number }[] = [];
   private tint = new THREE.Color('#4a6c9a');
@@ -64,6 +65,7 @@ export class World {
     this.orbitalExtras(quality);
     this.industrialExtras();
     this.biosphereExtras(quality);
+    this.forest = new Forest(track, quality as 'high' | 'low'); this.group.add(this.forest.group);
   }
 
   update(t: number, raceTime = t) {
@@ -207,7 +209,7 @@ export class World {
     const lg = new THREE.BufferGeometry().setFromPoints(ribs.flatMap((p) => p.slice(1).flatMap((x, i) => [p[i], x])));
     this.group.add(new THREE.LineSegments(lg, ribMat));
     // ground
-    const ground = new THREE.Mesh(ribbon(T, s0, s1, -40, 40, -6, 500, 30), new THREE.MeshStandardMaterial({ color: '#2e5a33', roughness: 1, side: THREE.DoubleSide, map: stripeTexture('#2c5532', '#3f7a3c', 20) }));
+    const gtex = groundTexture(); gtex.repeat.set(10, 1); const ground = new THREE.Mesh(ribbon(T, s0, s1, -40, 40, -6, 500, 8), new THREE.MeshStandardMaterial({ color: '#c8d8b8', roughness: 1, side: THREE.DoubleSide, map: gtex }));
     this.group.add(ground);
     // river winding beside the track
     const riverU = (s: number) => -24 + Math.sin(s * 0.012) * 8;
@@ -223,18 +225,6 @@ export class World {
       const fall = new THREE.Mesh(new THREE.PlaneGeometry(10, 26), fallMat); fall.applyMatrix4(T.matrix(s, -36, 7)); fall.rotateY(Math.PI / 2); this.group.add(fall);
       const mist = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowSprite('rgba(220,250,255,0.6)'), transparent: true, depthWrite: false })); mist.position.copy(T.point(s, -33, -4)); mist.scale.setScalar(16); this.group.add(mist);
     }
-    // forest: instanced trees (trunk + two-tier canopy)
-    const nT = 900; const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.3, 0.5, 4, 5), new THREE.MeshStandardMaterial({ color: '#4a3424', roughness: 1 }), nT);
-    const canopyG = new THREE.ConeGeometry(2.4, 6, 7); canopyG.translate(0, 5, 0);
-    const canopy = new THREE.InstancedMesh(canopyG, new THREE.MeshStandardMaterial({ color: '#3d8a4a', roughness: 0.9, flatShading: true }), nT);
-    const m = new THREE.Matrix4(); const col = new THREE.Color(); let ti = 0;
-    while (ti < nT) {
-      const s = s0 + R() * (s1 - s0); const u = (R() < 0.5 ? -1 : 1) * (T.halfWidth(s) + 3 + R() * 20);
-      if (Math.abs(u - riverU(s)) < 7) continue;
-      const k = 0.7 + R() * 1.1; T.matrix(s, u, -6 + 2 * k, k, m); trunk.setMatrixAt(ti, m); canopy.setMatrixAt(ti, m);
-      canopy.setColorAt(ti, col.setHSL(0.28 + R() * 0.1, 0.45, 0.25 + R() * 0.15)); ti++;
-    }
-    this.group.add(trunk, canopy);
     // illuminated arches spanning the track
     const archMat = new THREE.MeshStandardMaterial({ color: '#0b1a1a', emissive: '#7dffd0', emissiveIntensity: 2 });
     for (let s = s0 + 60; s < s1 - 30; s += 110) {
@@ -404,24 +394,9 @@ export class World {
   private biosphereExtras(quality: string) {
     const T = this.track; const L = T.length; const s0 = L * 0.665, s1 = L * 0.995; const R = rng(311);
     const riverU = (s: number) => -24 + Math.sin(s * 0.012) * 8;
-    // second species: round broadleaf canopies, dense undergrowth
-    const nB = quality === 'high' ? 1400 : 600;
-    const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.25, 0.4, 5, 5), new THREE.MeshStandardMaterial({ color: '#3b2a1e', roughness: 1 }), nB);
-    const crownG = new THREE.IcosahedronGeometry(2.6, 0); crownG.translate(0, 4.5, 0);
-    const crown = new THREE.InstancedMesh(crownG, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.85, flatShading: true }), nB);
-    const bushG = new THREE.IcosahedronGeometry(1.2, 0); const bush = new THREE.InstancedMesh(bushG, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 1, flatShading: true }), nB);
-    const m = new THREE.Matrix4(); const col = new THREE.Color(); let i = 0;
-    while (i < nB) {
-      const s = s0 + R() * (s1 - s0); const u = (R() < 0.5 ? -1 : 1) * (T.halfWidth(s) + 2 + R() * 22);
-      if (Math.abs(u - riverU(s)) < 7) continue;
-      const k = 0.6 + R() * 1.3; T.matrix(s, u, -6 + 2.5 * k, k, m); trunk.setMatrixAt(i, m); crown.setMatrixAt(i, m);
-      crown.setColorAt(i, col.setHSL(0.2 + R() * 0.15, 0.5, 0.22 + R() * 0.18));
-      T.matrix(s + R() * 6, u + (R() - 0.5) * 6, -5.6, 0.6 + R(), m); bush.setMatrixAt(i, m); bush.setColorAt(i, col.setHSL(0.25 + R() * 0.12, 0.5, 0.18 + R() * 0.1)); i++;
-    }
-    this.group.add(trunk, crown, bush);
     // terraced hills outside the dome give the passage depth
-    const hills = this.terrain(s0 - 60, s1 + 60, 120, (s, u) => -6 + Math.max(0, Math.abs(u) - 42) * 0.45 + (Math.sin(s * 0.03 + u * 0.05) + Math.sin(s * 0.011 - u * 0.02)) * 4 * Math.min(1, Math.max(0, Math.abs(u) - 42) / 20));
-    this.group.add(new THREE.Mesh(hills, new THREE.MeshStandardMaterial({ color: '#2d4f34', roughness: 1, flatShading: true })));
+    const hills = this.terrain(s0 - 60, s1 + 60, 130, bioGround);
+    this.group.add(new THREE.Mesh(hills, new THREE.MeshStandardMaterial({ color: '#6f8f5c', roughness: 1, flatShading: true, map: (() => { const t = groundTexture(); t.repeat.set(30, 30); return t; })() })));
     // illuminated habitats: glass domes with lit window bands, and tall transparent towers
     const glass = new THREE.MeshPhysicalMaterial({ color: '#bff4ff', transparent: true, opacity: 0.22, roughness: 0.05, metalness: 0.1, depthWrite: false, side: THREE.DoubleSide, emissive: '#1d5566', emissiveIntensity: 0.4 });
     const windows = new THREE.MeshStandardMaterial({ color: '#000', emissive: '#ffd59a', emissiveIntensity: 2.2, map: windowTexture(), emissiveMap: windowTexture(), transparent: true });
@@ -449,10 +424,10 @@ export class World {
 
   /** Grid terrain strip along the track: height(s, u) relative to the track frame. */
   private terrain(s0: number, s1: number, uMax: number, h: (s: number, u: number) => number) {
-    const segS = 160, segU = 40; const pos: number[] = [], idx: number[] = []; const P = new THREE.Vector3();
-    for (let i = 0; i <= segS; i++) for (let j = 0; j <= segU; j++) { const s = s0 + (s1 - s0) * i / segS; const u = -uMax + 2 * uMax * j / segU; this.track.point(s, u, h(s, u), P); pos.push(P.x, P.y, P.z); }
+    const segS = 160, segU = 40; const pos: number[] = [], idx: number[] = [], uvs: number[] = []; const P = new THREE.Vector3();
+    for (let i = 0; i <= segS; i++) for (let j = 0; j <= segU; j++) { const s = s0 + (s1 - s0) * i / segS; const u = -uMax + 2 * uMax * j / segU; this.track.point(s, u, h(s, u), P); pos.push(P.x, P.y, P.z); uvs.push(j / segU, i / segS); }
     for (let i = 0; i < segS; i++) for (let j = 0; j < segU; j++) { const a = i * (segU + 1) + j, b = a + segU + 1; idx.push(a, a + 1, b, b, a + 1, b + 1); }
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals(); return g;
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2)); g.setIndex(idx); g.computeVertexNormals(); return g;
   }
 
   setObstacleVisible(index: number, vis: boolean) {

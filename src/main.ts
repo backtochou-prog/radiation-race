@@ -6,6 +6,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Track, SECTION_NAMES } from './track';
 import { World } from './world';
+import { buildSpecies, TREE_SPECIES, treeMaterials, exportSpeciesGLB } from './trees';
 import { SHIPS, ShipId, ShipModel, loadShip } from './ships';
 import { Racer } from './racer';
 import { AIDriver } from './ai';
@@ -37,7 +38,7 @@ class Game {
     const mobile = matchMedia('(pointer:coarse)').matches;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !mobile, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, mobile ? 1.25 : 1.75));
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.05;
+    this.renderer.info.autoReset = false; this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.05;
     const pm = new THREE.PMREMGenerator(this.renderer); const env = pm.fromScene(new RoomEnvironment(), 0.04).texture;
     this.scene.environment = env; this.scene.environmentIntensity = 0.35; this.preview.environment = env; this.preview.environmentIntensity = 0.8;
     this.world = new World(this.track, this.scene, store.data.settings.quality);
@@ -378,6 +379,7 @@ class Game {
       this.sfx.engine(this.chosen, 0, 0, 0, false, false, false, false);
     } else {
       this.world.update(t, this.raceTime);
+      this.world.forest.update(t, this.camera.position, dt);
       if (this.state !== 'paused') {
         this.placeShip(this.player, this.models[this.player.stats.id], t, dt); this.placeShip(this.rival, this.models[this.rival.stats.id], t, dt);
         this.particles.update(dt); this.smoke.update(dt); this.waves.update(dt);
@@ -394,6 +396,7 @@ class Game {
       this.sfx.engine(p.stats.id, Math.min(1, p.speed / 120), live ? p.ctrl.throttle : 0, p.boostLevel, live, p.scraping, p.shielded, p.overdrive);
       this.sfx.ambient(sec, racing);
     }
+    this.renderer.info.reset();
     if (store.data.settings.quality === 'high') this.composer.render(); else this.renderer.render(this.renderPass.scene, this.renderPass.camera);
   }
 }
@@ -402,3 +405,4 @@ const game = new Game();
 game.init();
 // test/debug hook
 (window as unknown as { __rr: Game }).__rr = game;
+(window as unknown as { __rrTrees: unknown }).__rrTrees = { buildSpecies, TREE_SPECIES, treeMaterials, exportSpeciesGLB };
