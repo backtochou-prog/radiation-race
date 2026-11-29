@@ -11,13 +11,14 @@
 <canvas id="gl"></canvas>
 <div id="ui">
   <section id="menu" class="screen">
-    <div class="brand"><span class="hazard"></span><h1>RADIATION<br/>RACE</h1><p class="sub">THE HALO RUN · 3 LAPS · 1 RIVAL</p></div>
+    <div class="brand"><span class="hazard"></span><h1>RADIATION<br/>RACE</h1><p class="sub">OPEN-SPACE FLIGHT · THROTTLE MASTERY · 1 RIVAL</p></div>
     <nav class="stack">
-      <button data-act="select" class="primary">Race</button>
+      <button data-act="flight" class="primary">Free Flight</button>
+      <button data-act="select">Halo Run Race</button>
       <button data-act="settings">Settings</button>
     </nav>
     <div id="records" class="records"></div>
-    <p class="keys">W/S thrust · A/D steer · SHIFT boost · SPACE ability · C camera · ESC pause</p>
+    <p class="keys">Free Flight: W thrust (hold &amp; release) · S brake/reverse · A/D yaw · R/F or mouse pitch (click to capture) · SHIFT ability · C camera · ESC pause</p>
   </section>
   <section id="settings" class="screen panel hidden">
     <h2>Settings</h2>
@@ -56,6 +57,26 @@
       </div>
     </div>
     <div id="h-vignette" class="vignette"></div>
+  </section>
+  <section id="fhud" class="hidden">
+    <div class="lb top"></div><div class="lb bottom"></div>
+    <div id="f-caption" class="fcaption"></div>
+    <button id="f-skip" class="fskip">Skip intro ▸</button>
+    <div class="ftop">
+      <div class="chip wide"><small>OBJECTIVE</small><b id="f-beacon">—</b></div>
+      <div class="chip"><small>TIME</small><b id="f-time">0:00.00</b></div>
+    </div>
+    <div id="f-rival" class="frival"></div>
+    <div id="f-danger" class="fdanger"></div>
+    <div id="h-flash2" class="flash"></div>
+    <div id="f-mark" class="fmark"><i></i><span></span></div>
+    <div id="f-rmark" class="fmark rival"><i></i><span></span></div>
+    <div class="fdash">
+      <div class="fgauge"><canvas id="f-gauge" width="200" height="200"></canvas><div class="fread"><b id="f-speed">0</b><small>M/S</small><em id="f-state" class="fstate coast">COAST</em></div></div>
+      <div class="fthr"><small>THR</small><div id="f-thr" class="fthrbar"><i id="f-acc"></i></div></div>
+      <div class="fab"><small id="f-abname">ABILITY</small><div class="bar sp"><i id="f-ab"></i></div></div>
+    </div>
+    <div id="f-vig" class="vignette"></div>
   </section>
   <div id="countdown" class="countdown hidden"></div>
   <section id="pause" class="screen panel hidden">

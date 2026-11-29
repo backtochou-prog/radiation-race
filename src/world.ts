@@ -55,6 +55,8 @@ export class World {
   private hazard = pbr('20_Industrial_Hazard_Stripes', [1, 2], { emissiveMapOn: true, emissiveIntensity: 0.6 });
   private gateMats: THREE.MeshStandardMaterial[] = [];
   hemi!: THREE.HemisphereLight; forest!: Forest;
+  /** stars, backdrop dome, sun glow and nebulae: re-centred on the camera every frame (infinitely distant sky) */
+  skyGroup = new THREE.Group(); sunDir = new THREE.Vector3(-0.6, 0.35, -0.7).normalize();
   private cpArches: { mesh: THREE.Mesh; mat: THREE.MeshStandardMaterial; base: THREE.Vector3; t: number }[] = [];
   private sweepers: { o: Obstacle; mesh: THREE.InstancedMesh; i: number }[] = [];
   private tint = new THREE.Color('#4a6c9a');
@@ -113,17 +115,17 @@ export class World {
     const sky = new THREE.Mesh(skyG, new THREE.MeshBasicMaterial({ map: tex('22_Space_Backdrop', 'Albedo', [6, 3]), side: THREE.BackSide, fog: false, depthWrite: false }));
     const skyGlow = new THREE.Mesh(skyG, new THREE.MeshBasicMaterial({ map: tex('22_Space_Backdrop', 'Emissive', [6, 3]), side: THREE.BackSide, fog: false, depthWrite: false, transparent: true, blending: THREE.AdditiveBlending }));
     sky.renderOrder = skyGlow.renderOrder = -10; sky.frustumCulled = skyGlow.frustumCulled = false;
-    this.group.add(sky, skyGlow, stars);
+    this.skyGroup.add(sky, skyGlow, stars); this.group.add(this.skyGroup);
     // distant star + lighting
     const sunDir = new THREE.Vector3(-0.6, 0.35, -0.7).normalize();
     const sun = new THREE.DirectionalLight('#ffe2c0', 3.2); sun.position.copy(sunDir.clone().multiplyScalar(1000)); this.group.add(sun);
     this.hemi = new THREE.HemisphereLight('#4a6c9a', '#1b130c', 0.8); this.group.add(this.hemi);
     const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowSprite('rgba(255,220,180,1)'), blending: THREE.AdditiveBlending, fog: false, depthWrite: false }));
-    glow.position.copy(sunDir.clone().multiplyScalar(3500)); glow.scale.setScalar(500); this.group.add(glow);
+    glow.position.copy(sunDir.clone().multiplyScalar(3500)); glow.scale.setScalar(500); this.skyGroup.add(glow);
     // nebula wisps
     for (let i = 0; i < 5; i++) {
       const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowSprite(i % 2 ? 'rgba(40,120,140,0.35)' : 'rgba(150,70,40,0.25)'), blending: THREE.AdditiveBlending, fog: false, depthWrite: false }));
-      const a = R() * 6.28; sp.position.set(Math.cos(a) * 3600, (R() - 0.5) * 2000, Math.sin(a) * 3600); sp.scale.setScalar(1500 + R() * 1500); this.group.add(sp);
+      const a = R() * 6.28; sp.position.set(Math.cos(a) * 3600, (R() - 0.5) * 2000, Math.sin(a) * 3600); sp.scale.setScalar(1500 + R() * 1500); this.skyGroup.add(sp);
     }
   }
 

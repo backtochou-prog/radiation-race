@@ -16,9 +16,10 @@ import { SpeedLines, Particles, Trail, Shockwaves, SheetBursts } from './effects
 import { spriteSheet, iconUrl, setAnisotropy } from './texlib';
 import { shipOptions } from './ships';
 import { setSeason, Season } from './trees';
+import { FlightMode } from './flightmode';
 import { store, fmt } from './storage';
 
-type State = 'menu' | 'settings' | 'select' | 'countdown' | 'race' | 'paused' | 'results';
+type State = 'menu' | 'settings' | 'select' | 'intro' | 'countdown' | 'race' | 'paused' | 'results';
 const LAPS = 3; const DT = 1 / 120;
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector(s) as T;
 
@@ -29,6 +30,9 @@ class Game {
   track = new Track(); world!: World; input = new Input(); sfx = new Sfx();
   models: Record<ShipId, ShipModel> = {} as Record<ShipId, ShipModel>; previewModels: Record<ShipId, ShipModel> = {} as Record<ShipId, ShipModel>;
   state: State = 'menu'; chosen: ShipId = 'nomade';
+  /** 'flight' = open-space Free Flight (main mode), 'race' = original Halo Run circuit */
+  mode: 'flight' | 'race' = 'flight'; flight!: FlightMode;
+  get quality() { return store.data.settings.quality; }
   player!: Racer; rival!: Racer; ai = new AIDriver(0.85); autopilot: AIDriver | null = null;
   raceTime = 0; countdown = 0; acc = 0; clock = new THREE.Clock(); t = 0;
   camMode = store.data.settings.camera; speedLines: SpeedLines; particles: Particles; smoke: Particles; exhaust: Particles; waves: Shockwaves; bursts: SheetBursts;
@@ -77,6 +81,7 @@ class Game {
     pa.root.position.set(-5.5, 0, 0); pn.root.position.set(5.5, 0, 0); pn.root.scale.setScalar(1.5); this.preview.add(pa.root, pn.root);
     $('#loading').classList.add('hidden');
     this.setupRace(this.chosen); // parks ships on the grid for menu flyby
+    this.flight = new FlightMode(this as never);
     this.show('menu');
     this.renderer.setAnimationLoop(() => this.frame());
   }
@@ -101,20 +106,23 @@ class Game {
     cam.onchange = () => { S.camera = this.camMode = cam.value as 'chase'; store.save(); };
     q.onchange = () => { S.quality = q.value as 'high'; store.save(); };
     vol.oninput = () => { S.volume = +vol.value; this.sfx.setVolume('master', S.volume); store.save(); };
+    $('#gl').addEventListener('click', () => { if (this.mode === 'flight' && (this.state === 'race' || this.state === 'intro') && !document.body.classList.contains('touch') && !document.pointerLockElement) $('#gl').requestPointerLock?.(); });
     $('#t-pause').addEventListener('pointerdown', () => this.act(this.state === 'paused' ? 'resume' : 'pause'));
     if (matchMedia('(pointer:coarse)').matches || 'ontouchstart' in window) document.body.classList.add('touch');
     $('#t-cam').addEventListener('pointerdown', (e) => { e.preventDefault(); this.onKey('KeyC'); });
     // touch-first niceties: unlock audio on first tap, try fullscreen + landscape when a race starts
     addEventListener('pointerdown', () => this.sfx.start(), { once: true });
-    const orient = () => $('#rotate').classList.toggle('hidden', !(document.body.classList.contains('touch') && innerHeight > innerWidth && ['race', 'countdown', 'paused'].includes(this.state)));
+    const orient = () => $('#rotate').classList.toggle('hidden', !(document.body.classList.contains('touch') && innerHeight > innerWidth && ['race', 'countdown', 'paused', 'intro'].includes(this.state)));
     addEventListener('resize', orient); this.orient = orient;
   }
   orient: () => void = () => {};
   pick(id: ShipId) { this.chosen = id; document.querySelectorAll('.card').forEach((c) => c.classList.toggle('sel', (c as HTMLElement).dataset.ship === id)); this.sfx.blip(id === 'ark' ? 300 : 520, 0.1); }
   show(id: State) {
     for (const s of ['menu', 'settings', 'select', 'pause', 'results']) $('#' + s).classList.toggle('hidden', s !== (id === 'paused' ? 'pause' : id));
-    const racing = id === 'race' || id === 'countdown' || id === 'paused';
-    $('#hud').classList.toggle('hidden', !racing);
+    const racing = id === 'race' || id === 'countdown' || id === 'paused' || id === 'intro';
+    const fl = this.mode === 'flight';
+    $('#hud').classList.toggle('hidden', !racing || fl); $('#fhud').classList.toggle('hidden', !racing || !fl);
+    document.body.classList.toggle('flightmode', fl);
     $('#touch').classList.toggle('hidden', !(racing && document.body.classList.contains('touch')));
     $('#countdown').classList.toggle('hidden', id !== 'countdown');
     this.state = id; this.orient();
@@ -127,11 +135,12 @@ class Game {
   }
   act(a: string) {
     switch (a) {
-      case 'select': this.show('select'); break;
+      case 'select': if (this.state === 'paused' || this.state === 'results') { if (this.flight.active) this.flight.stop(); } else this.mode = 'race'; this.show('select'); break;
+      case 'flight': this.mode = 'flight'; this.show('select'); break;
       case 'settings': this.show('settings'); break;
-      case 'menu': this.setupRace(this.chosen); this.show('menu'); break;
-      case 'go': case 'restart': this.goFullscreen(); this.startRace(this.chosen); break;
-      case 'pause': if (this.state === 'race' || this.state === 'countdown') { this.pausedFrom = this.state; this.show('paused'); } break;
+      case 'menu': if (this.flight.active) this.flight.stop(); this.setupRace(this.chosen); this.show('menu'); break;
+      case 'go': case 'restart': this.goFullscreen(); if (this.mode === 'flight') this.flight.start(this.chosen); else { if (this.flight.active) this.flight.stop(); this.startRace(this.chosen); } break;
+      case 'pause': if (this.state === 'race' || this.state === 'countdown' || this.state === 'intro') { this.pausedFrom = this.state; this.show('paused'); } break;
       case 'resume': if (this.state === 'paused') { this.show(this.pausedFrom); this.clock.getDelta(); } break;
     }
   }
@@ -142,8 +151,9 @@ class Game {
   }
   onKey(code: string) {
     this.sfx.start();
-    if (code === 'Escape') { if (this.state === 'race' || this.state === 'countdown') this.act('pause'); else if (this.state === 'paused') this.act('resume'); else if (this.state === 'select' || this.state === 'settings') this.act('menu'); }
-    if (code === 'KeyC' && (this.state === 'race' || this.state === 'countdown')) { this.camMode = this.camMode === 'chase' ? 'cockpit' : 'chase'; store.data.settings.camera = this.camMode; store.save(); }
+    if (code === 'Enter' && this.state === 'intro') this.flight.skip();
+    if (code === 'Escape') { if (this.state === 'race' || this.state === 'countdown' || this.state === 'intro') this.act('pause'); else if (this.state === 'paused') this.act('resume'); else if (this.state === 'select' || this.state === 'settings') this.act('menu'); }
+    if (code === 'KeyC' && (this.state === 'race' || this.state === 'countdown' || this.state === 'intro')) { this.camMode = this.camMode === 'chase' ? 'cockpit' : 'chase'; store.data.settings.camera = this.camMode; store.save(); }
     if (this.state === 'select') {
       if (code === 'ArrowLeft' || code === 'KeyA') this.pick('ark'); if (code === 'ArrowRight' || code === 'KeyD') this.pick('nomade');
       if (code === 'Enter' || code === 'Space') this.act('go');
@@ -173,7 +183,7 @@ class Game {
     $('#r-table').innerHTML = `<tr><td>Position</td><td>${won ? '1st' : '2nd'} / 2</td></tr>${rows}<tr><td><b>Total</b></td><td><b>${fmt(p.finishTime)}</b>${rec.race ? '<span class="rec">NEW RECORD</span>' : ''}</td></tr><tr><td>${r.stats.name}</td><td>${r.finished ? rivalT : 'still racing'}</td></tr><tr><td>Personal best</td><td>${fmt(store.data.best[p.stats.id]?.race)}</td></tr>`;
     this.show('results'); this.sfx.result(won);
   }
-  flash(text: string, dur = 1.4) { const f = $('#h-flash'); f.textContent = text; f.classList.toggle('show', !!text); this.flashT = dur; }
+  flash(text: string, dur = 1.4) { const f = $(this.mode === 'flight' ? '#h-flash2' : '#h-flash'); f.textContent = text; f.classList.toggle('show', !!text); this.flashT = dur; }
 
   step(dt: number) {
     const p = this.player, r = this.rival, T = this.track;
@@ -389,6 +399,14 @@ class Game {
 
   frame() {
     const dt = Math.min(0.05, this.clock.getDelta()); this.t += dt; const t = this.t;
+    if (this.mode === 'flight' && this.flight.active && this.state !== 'select' && this.state !== 'menu' && this.state !== 'settings') {
+      this.flight.frame(dt, t);
+      if (this.flashT > 0 && (this.flashT -= dt) <= 0) $('#h-flash2').classList.remove('show');
+      this.renderPass.scene = this.scene; this.renderPass.camera = this.camera; this.renderer.info.reset();
+      if (store.data.settings.quality === 'high') this.composer.render(); else this.renderer.render(this.scene, this.camera);
+      return;
+    }
+    this.world.skyGroup.position.copy(this.camera.position);
     if (this.state === 'countdown') {
       const before = Math.ceil(this.countdown); this.countdown -= dt; const now = Math.ceil(this.countdown);
       const cd = $('#countdown'); cd.textContent = now > 0 ? String(Math.min(3, now)) : 'GO';

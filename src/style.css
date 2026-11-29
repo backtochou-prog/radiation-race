@@ -111,3 +111,45 @@ body.touch .chip b { font-size: 15px; } body.touch .chip small { font-size: 8px;
 body.touch .cps { top: 50px; } body.touch .cps i { width: 9px; height: 3px; }
 body.touch .section-name { top: 60px; font-size: 10px; }
 body.touch .meter small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------------- free flight HUD ---------------- */
+#fhud { position: absolute; inset: 0; font-variant-numeric: tabular-nums; }
+#fhud .lb { position: absolute; left: 0; right: 0; height: 0; background: #000; transition: height .8s ease; z-index: 1; }
+#fhud .lb.top { top: 0; } #fhud .lb.bottom { bottom: 0; }
+#fhud.intro .lb { height: 11vh; }
+#fhud.intro .ftop, #fhud.intro .frival, #fhud.intro .fdash, #fhud.intro .fmark { opacity: 0; }
+.ftop, .frival, .fdash, .fmark { transition: opacity .8s; }
+.fcaption { position: absolute; bottom: 14vh; width: 100%; text-align: center; letter-spacing: .35em; font-size: clamp(12px, 1.6vw, 18px); color: #eaf4ff; opacity: 0; z-index: 2; text-transform: uppercase; }
+.fcaption.show { animation: cap 4.2s ease forwards; }
+@keyframes cap { 0% { opacity: 0; transform: translateY(8px); } 15% { opacity: 1; transform: none; } 80% { opacity: 1; } 100% { opacity: 0; } }
+#fhud:not(.intro) .fcaption { display: none; }
+.fskip { position: absolute; right: 18px; bottom: calc(11vh + 12px); z-index: 2; min-width: 0; padding: 8px 16px; font-size: 12px; pointer-events: auto; }
+#fhud:not(.intro) .fskip { display: none; }
+.ftop { position: absolute; top: max(14px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); display: flex; gap: 8px; }
+.ftop .chip.wide b { font-size: 15px; letter-spacing: .06em; }
+.frival { position: absolute; top: 72px; width: 100%; text-align: center; font-size: 12px; letter-spacing: .18em; color: var(--dim); }
+.fdanger { position: absolute; top: 26%; width: 100%; text-align: center; font-size: clamp(14px, 2vw, 22px); letter-spacing: .3em; font-weight: 700; color: #ffb040; opacity: 0; text-shadow: 0 0 16px rgba(255,90,40,.6); }
+.fdanger.show { opacity: 1; animation: pulse .6s infinite; } .fdanger.crit { color: #ff4a3a; }
+.fmark { position: absolute; transform: translate(-50%, -50%); pointer-events: none; display: flex; flex-direction: column; align-items: center; }
+.fmark i { width: 22px; height: 22px; border: 2px solid #c9ff5a; transform: rotate(45deg); box-shadow: 0 0 10px rgba(201,255,90,.6); }
+.fmark span { margin-top: 6px; font-size: 11px; letter-spacing: .12em; color: #eaffd0; }
+.fmark.edge i { border: none; width: 0; height: 0; transform: rotate(var(--rot)); border-left: 18px solid #c9ff5a; border-top: 10px solid transparent; border-bottom: 10px solid transparent; box-shadow: none; }
+.fmark.rival i { width: 12px; height: 12px; border-color: #9aa8bc; box-shadow: none; }
+.fmark.rival.edge i { border-left-color: #9aa8bc; border-left-width: 12px; border-top-width: 7px; border-bottom-width: 7px; }
+.fdash { position: absolute; left: 22px; bottom: max(14px, env(safe-area-inset-bottom)); display: flex; align-items: flex-end; gap: 14px; }
+.fgauge { position: relative; width: 200px; height: 200px; }
+.fread { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.fread b { font-size: 46px; font-weight: 800; line-height: 1; } .fread small { color: var(--dim); letter-spacing: .25em; font-size: 10px; }
+.fstate { margin-top: 6px; font-style: normal; font-size: 11px; letter-spacing: .25em; padding: 2px 8px; border: 1px solid var(--line); }
+.fstate.thrust { color: #3fe6a0; border-color: #3fe6a0; } .fstate.brake, .fstate.reverse { color: #ffb040; border-color: #ffb040; } .fstate.coast { color: var(--dim); }
+.fthr { display: flex; flex-direction: column; align-items: center; gap: 4px; } .fthr small { color: var(--dim); font-size: 10px; letter-spacing: .2em; }
+.fthrbar { position: relative; width: 16px; height: 150px; background: #121b27; border: 1px solid var(--line); }
+.fthrbar::after { content: ''; position: absolute; left: -4px; right: -4px; top: 50%; height: 1px; background: rgba(255,255,255,.4); }
+.fthrbar.on { border-color: #3fe6a0; box-shadow: 0 0 10px rgba(63,230,160,.4); }
+.fthrbar i { position: absolute; left: 0; right: 0; } .fthrbar i.pos { background: linear-gradient(0deg, #1fa070, #3fe6a0); } .fthrbar i.neg { background: linear-gradient(180deg, #c24f0a, #ffb040); }
+.fab { width: 200px; margin-bottom: 8px; } .fab small { color: var(--dim); font-size: 10px; letter-spacing: .2em; display: block; margin-bottom: 4px; }
+#f-vig.over { opacity: 1; background: radial-gradient(ellipse at center, transparent 45%, rgba(255,50,30,.28)); animation: pulse .8s infinite; }
+body.flightmode #touch .tb { display: none; }
+body.touch #fhud .fdash { left: 50%; transform: translateX(-50%) scale(.72); transform-origin: bottom center; bottom: 0; }
+body.touch #fhud .ftop .chip.wide b { font-size: 11px; }
+@media (max-width: 760px) { .fgauge { transform: scale(.8); transform-origin: bottom left; } }
