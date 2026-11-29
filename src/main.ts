@@ -11,7 +11,7 @@ import { Racer } from './racer';
 import { AIDriver } from './ai';
 import { Input } from './input';
 import { Sfx } from './audio';
-import { SpeedLines, Particles } from './effects';
+import { SpeedLines, Particles, Trail, Shockwaves } from './effects';
 import { store, fmt } from './storage';
 
 type State = 'menu' | 'settings' | 'select' | 'countdown' | 'race' | 'paused' | 'results';
@@ -27,7 +27,8 @@ class Game {
   state: State = 'menu'; chosen: ShipId = 'nomade';
   player!: Racer; rival!: Racer; ai = new AIDriver(0.85); autopilot: AIDriver | null = null;
   raceTime = 0; countdown = 0; acc = 0; clock = new THREE.Clock(); t = 0;
-  camMode = store.data.settings.camera; speedLines: SpeedLines; particles: Particles;
+  camMode = store.data.settings.camera; speedLines: SpeedLines; particles: Particles; smoke: Particles; waves: Shockwaves;
+  trails: Record<ShipId, Trail[]> = { ark: [], nomade: [] }; shakeT = 0; fovKick = 0; hitFlash = 0; splitText = '';
   camPos = new THREE.Vector3(); camUp = new THREE.Vector3(0, 1, 0); lastSection = -1; flashT = 0; rivalPhaseShown = false;
   private v1 = new THREE.Vector3(); private v2 = new THREE.Vector3(); private v3 = new THREE.Vector3(); private v4 = new THREE.Vector3();
 
@@ -41,7 +42,7 @@ class Game {
     this.scene.environment = env; this.scene.environmentIntensity = 0.35; this.preview.environment = env; this.preview.environmentIntensity = 0.8;
     this.world = new World(this.track, this.scene, store.data.settings.quality);
     this.scene.add(this.camera);
-    this.speedLines = new SpeedLines(this.camera); this.particles = new Particles(this.scene);
+    this.speedLines = new SpeedLines(this.camera); this.particles = new Particles(this.scene, 1500, 0.35); this.smoke = new Particles(this.scene, 900, 1.3); this.waves = new Shockwaves(this.scene);
     this.composer = new EffectComposer(this.renderer); this.renderPass = new RenderPass(this.scene, this.camera);
     this.bloom = new UnrealBloomPass(new THREE.Vector2(512, 512), 0.75, 0.5, 0.82);
     this.composer.addPass(this.renderPass); this.composer.addPass(this.bloom); this.composer.addPass(new OutputPass());
@@ -49,12 +50,15 @@ class Game {
     addEventListener('resize', () => this.resize()); this.resize();
     this.bindUI();
     this.input.onPress = (c) => this.onKey(c);
-    this.sfx.setVolume(store.data.settings.volume);
+    const S0 = store.data.settings; this.sfx.vol = { master: S0.volume, sfx: S0.sfxVolume, ambient: S0.ambientVolume };
   }
 
   async init() {
     const [a, n] = await Promise.all([loadShip('ark'), loadShip('nomade')]);
     this.models.ark = a; this.models.nomade = n; this.scene.add(a.root, n.root);
+    // exhaust ribbons: one per Ark engine pair side, one per Nomade nacelle
+    this.trails.ark = [0, 1].map(() => new Trail(this.scene, 7));
+    this.trails.nomade = [0, 1].map(() => new Trail(this.scene, 7));
     const [pa, pn] = await Promise.all([loadShip('ark'), loadShip('nomade')]);
     this.previewModels.ark = pa; this.previewModels.nomade = pn;
     pa.root.position.set(-5.5, 0, 0); pn.root.position.set(5.5, 0, 0); pn.root.scale.setScalar(1.5); this.preview.add(pa.root, pn.root);
@@ -66,7 +70,7 @@ class Game {
 
   // ---------- UI ----------
   bindUI() {
-    document.querySelectorAll<HTMLButtonElement>('[data-act]').forEach((b) => b.addEventListener('click', () => { this.sfx.start(); this.sfx.blip(660, 0.08); this.act(b.dataset.act!); }));
+    document.querySelectorAll<HTMLButtonElement>('[data-act]').forEach((b) => b.addEventListener('click', () => { this.sfx.start(); this.sfx.ui(); this.act(b.dataset.act!); }));
     document.querySelectorAll<HTMLElement>('.card').forEach((c) => {
       const s = SHIPS[c.dataset.ship as ShipId];
       const bar = (k: string, v: number) => `<div class="stat">${k}<div><i style="width:${v * 100}%"></i></div></div>`;
@@ -75,10 +79,13 @@ class Game {
     });
     const S = store.data.settings;
     const cam = $<HTMLSelectElement>('#set-camera'), q = $<HTMLSelectElement>('#set-quality'), vol = $<HTMLInputElement>('#set-volume');
-    cam.value = S.camera; q.value = S.quality; vol.value = String(S.volume);
+    const sfxV = $<HTMLInputElement>('#set-sfx'), ambV = $<HTMLInputElement>('#set-amb');
+    cam.value = S.camera; q.value = S.quality; vol.value = String(S.volume); sfxV.value = String(S.sfxVolume); ambV.value = String(S.ambientVolume);
+    sfxV.oninput = () => { S.sfxVolume = +sfxV.value; this.sfx.setVolume('sfx', S.sfxVolume); store.save(); this.sfx.tone(520, 0.08); };
+    ambV.oninput = () => { S.ambientVolume = +ambV.value; this.sfx.setVolume('ambient', S.ambientVolume); store.save(); };
     cam.onchange = () => { S.camera = this.camMode = cam.value as 'chase'; store.save(); };
     q.onchange = () => { S.quality = q.value as 'high'; store.save(); };
-    vol.oninput = () => { S.volume = +vol.value; this.sfx.setVolume(S.volume); store.save(); };
+    vol.oninput = () => { S.volume = +vol.value; this.sfx.setVolume('master', S.volume); store.save(); };
     $('#t-pause').addEventListener('pointerdown', () => this.act(this.state === 'paused' ? 'resume' : 'pause'));
     if (matchMedia('(pointer:coarse)').matches) document.body.classList.add('touch');
   }
@@ -125,7 +132,7 @@ class Game {
     this.player = new Racer(SHIPS[id], true, LAPS); this.rival = new Racer(SHIPS[other], false, LAPS);
     this.player.u = -6; this.rival.u = 6; this.player.dist = this.rival.dist = 4;
     this.track.obstacles.forEach((o) => { o.alive = true; this.world.setObstacleVisible(o.index, true); });
-    this.raceTime = 0; this.lastSection = -1; this.particles.clear(); this.ai = new AIDriver(0.85);
+    this.raceTime = 0; this.track.time = 0; this.lastSection = -1; this.particles.clear(); this.smoke.clear(); this.ai = new AIDriver(0.97); this.splitText = ''; Object.values(this.trails).flat().forEach((t) => t.reset());
   }
   startRace(id: ShipId) {
     this.setupRace(id); this.countdown = 3.999; this.show('countdown'); this.clock.getDelta();
@@ -139,7 +146,7 @@ class Game {
     const rows = p.lapTimes.map((t, i) => `<tr><td>Lap ${i + 1}</td><td>${fmt(t)}${t === best && rec.lap ? '<span class="rec">BEST LAP</span>' : ''}</td></tr>`).join('');
     const rivalT = r.finished ? fmt(r.finishTime) : `+${((p.finishTime - r.lapStart) > 0 ? 'still racing' : '')}`;
     $('#r-table').innerHTML = `<tr><td>Position</td><td>${won ? '1st' : '2nd'} / 2</td></tr>${rows}<tr><td><b>Total</b></td><td><b>${fmt(p.finishTime)}</b>${rec.race ? '<span class="rec">NEW RECORD</span>' : ''}</td></tr><tr><td>${r.stats.name}</td><td>${r.finished ? rivalT : 'still racing'}</td></tr><tr><td>Personal best</td><td>${fmt(store.data.best[p.stats.id]?.race)}</td></tr>`;
-    this.show('results'); this.sfx.blip(won ? 880 : 220, 0.6, 'triangle', 0.3);
+    this.show('results'); this.sfx.result(won);
   }
   flash(text: string, dur = 1.4) { const f = $('#h-flash'); f.textContent = text; f.classList.toggle('show', !!text); this.flashT = dur; }
 
@@ -147,10 +154,9 @@ class Game {
     const p = this.player, r = this.rival, T = this.track;
     if (this.autopilot) this.autopilot.drive(p, r, T, dt); else this.input.read(p.ctrl);
     this.ai.drive(r, p, T, dt);
-    this.raceTime += dt;
+    this.raceTime += dt; T.time = this.raceTime;
     for (const racer of [p, r]) racer.update(dt, T, this.raceTime);
     this.collide(p, r);
-    // obstacles respawn
     for (const o of T.obstacles) if (!o.alive && (o.respawn -= dt) <= 0) { o.alive = true; this.world.setObstacleVisible(o.index, true); }
     for (const racer of [p, r]) this.handleEvents(racer);
     if (p.finished && this.state === 'race' && !this.autopilotHold) this.finishRace();
@@ -160,78 +166,113 @@ class Game {
   collide(a: Racer, b: Racer) {
     const T = this.track; const L = T.length;
     for (const me of [a, b]) {
-      const s = T.wrap(me.dist); const phase = me.stats.id === 'nomade' && me.specialActive; const shield = me.stats.id === 'ark' && me.specialActive;
+      const s = T.wrap(me.dist);
       for (const o of T.obstacles) {
         if (!o.alive) continue; let ds = o.s - s; if (ds > L / 2) ds -= L; if (ds < -L / 2) ds += L;
         const rr = o.r + me.stats.radius * 0.8; if (Math.abs(ds) > rr) continue;
-        const du = me.u - o.u; if (ds * ds + du * du > rr * rr) continue;
-        if (phase) continue;
-        if (shield) { o.alive = false; o.respawn = 8; this.world.setObstacleVisible(o.index, false); me.speed *= 0.97; me.events.push('smash'); continue; }
-        const sgn = du >= 0 ? 1 : -1; me.u = o.u + sgn * Math.sqrt(Math.max(0, rr * rr - ds * ds)) + sgn * 0.1;
-        me.latVel = sgn * 16; me.speed *= me.stats.mass > 1.5 ? 0.72 : 0.55; me.stunT = 0.45; me.shake = 1; me.events.push('hit');
+        const ou = T.obstacleU(o); const du = me.u - ou; if (ds * ds + du * du > rr * rr) continue;
+        const sgn = du >= 0 ? 1 : -1;
+        if (me.shielded) { o.alive = false; o.respawn = 8; this.world.setObstacleVisible(o.index, false); me.impact(0, sgn); me.events.push('smash'); this.sparks(me, 40, '#9fe8ff'); continue; }
+        const h = Math.max(0, 1 - Math.abs(du) / rr); // 1 = dead centre
+        me.u = ou + sgn * Math.sqrt(Math.max(0, rr * rr - ds * ds)) + sgn * 0.1;
+        me.impact(h, sgn); this.sparks(me, 20 + Math.round(h * 40), '#ffb060');
         o.alive = false; o.respawn = 3; this.world.setObstacleVisible(o.index, false);
       }
+      if (me.scraping && Math.random() < 0.6) this.wallSparks(me);
     }
-    // ship vs ship
+    // ship vs ship: momentum exchange by mass; the shield repels without losing pace
     const ds = b.dist - a.dist, du = b.u - a.u, rr = a.stats.radius + b.stats.radius;
-    if (Math.abs(ds) < rr && Math.abs(du) < rr && !(a.stats.id === 'nomade' && a.specialActive) && !(b.stats.id === 'nomade' && b.specialActive)) {
-      const sgn = du >= 0 ? 1 : -1; const ma = a.stats.mass, mb = b.stats.mass; const push = (rr - Math.abs(du)) * 0.5;
+    if (Math.abs(ds) < rr && Math.abs(du) < rr) {
+      const sgn = du >= 0 ? 1 : -1; const ma = a.shielded ? 6 : a.stats.mass, mb = b.shielded ? 6 : b.stats.mass; const push = (rr - Math.abs(du)) * 0.5;
       a.u -= sgn * push * (mb / (ma + mb)) * 2; b.u += sgn * push * (ma / (ma + mb)) * 2;
-      a.latVel -= sgn * 12 * mb / ma; b.latVel += sgn * 12 * ma / mb;
-      if (a.shake < 0.3) { a.shake = 0.5; b.shake = 0.5; a.events.push('wall'); }
-    }
-    // Ark pulse shove
-    for (const [me, other] of [[a, b], [b, a]] as [Racer, Racer][]) {
-      if (me.stats.id === 'ark' && me.specialActive && Math.abs(other.dist - me.dist) < 22 && Math.abs(other.u - me.u) < 16 && other.stunT <= 0) {
-        other.latVel += Math.sign(other.u - me.u || 1) * 28; other.speed *= 0.82; other.stunT = 0.8; other.shake = 1; other.events.push('shoved');
-      }
+      a.latVel -= sgn * 14 * mb / ma; b.latVel += sgn * 14 * ma / mb;
+      if (Math.abs(ds) < rr * 0.6) { const back = ds > 0 ? a : b; back.speed *= 1 - 0.04 * (back === a ? mb / ma : ma / mb); }
+      if (a.shake < 0.3) { a.shake = 0.5; b.shake = 0.5; a.events.push('bump'); b.events.push('bump'); }
     }
   }
 
   handleEvents(r: Racer) {
+    const heavy = r.stats.id === 'ark';
     for (const e of r.events) {
       if (r.isPlayer) {
-        if (e === 'checkpoint') { this.flash('CHECKPOINT', 0.9); this.sfx.blip(990, 0.12); }
-        if (e === 'lap') { this.flash(r.lap === LAPS - 1 ? 'FINAL LAP' : `LAP ${r.lap + 1}`); this.sfx.blip(740, 0.25, 'triangle'); }
-        if (e === 'gate') this.sfx.blip(1320, 0.1, 'sine', 0.12);
-        if (e === 'special') { this.flash(r.stats.special, 0.9); this.sfx.blip(r.stats.id === 'ark' ? 160 : 1100, 0.4, 'sawtooth', 0.2); }
-        if (e === 'hit' || e === 'wall') this.sfx.thud();
-        if (e === 'shoved') this.flash('SHOVED!', 0.8);
-        if (e === 'smash') this.sfx.blip(90, 0.25, 'square', 0.3);
+        if (e === 'checkpoint') { this.split(); this.flash(`CHECKPOINT ${r.cpIndex}/4  ${this.splitText}`, 1.1); this.sfx.checkpoint(); this.world.pulseCheckpoint(r.cpIndex - 1); }
+        if (e === 'lap') { this.flash(r.lap === LAPS - 1 ? 'FINAL LAP' : `LAP ${r.lap + 1}`); this.sfx.lap(r.lap === LAPS - 1); this.world.pulseCheckpoint(3); this.split(); }
+        if (e === 'finish') this.world.pulseCheckpoint(3);
+        if (e === 'gate') this.sfx.gate();
+        if (e === 'pad') { this.sfx.pad(); this.fovKick = Math.max(this.fovKick, 6); this.flash('BOOST ZONE', 0.6); }
+        if (e === 'boostStart') { this.sfx.boostStart(heavy); this.fovKick = Math.max(this.fovKick, heavy ? 3 : 5); }
+        if (e === 'special') { this.flash(r.stats.special, 0.9); heavy ? this.sfx.shield() : this.sfx.overdrive(); this.fovKick = heavy ? 2 : 14; this.shakeT = 0.4; }
+        if (e === 'hit') { this.sfx.hit(Math.min(1, r.shake), heavy); this.hitFlash = 0.25; }
+        if (e === 'wall' || e === 'bump') this.sfx.wall();
+        if (e === 'smash') this.sfx.smash();
       }
-      if (e === 'hit' || e === 'smash') this.sparks(r, 30);
+      if (e === 'special') this.activationFx(r);
       if (e === 'finish' && !r.isPlayer && !this.player.finished) this.flash(`${r.stats.name} FINISHED`, 2);
     }
     r.events.length = 0;
   }
-  sparks(r: Racer, n: number) {
-    const p = this.track.point(r.dist + r.stats.radius, r.u, 0, this.v1); const c = new THREE.Color('#ffb060');
-    for (let i = 0; i < n; i++) this.particles.emit(p, this.v2.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(30), c, 0.6 + Math.random() * 0.4);
+  /** Lap / checkpoint split vs rival, shown under the timer. */
+  split() {
+    const p = this.player, r = this.rival; const gap = (r.dist - p.dist) / Math.max(20, p.speed);
+    this.splitText = gap > 0 ? `−${gap.toFixed(2)}s lead` : `+${(-gap).toFixed(2)}s`;
+  }
+  activationFx(r: Racer) {
+    const m = this.models[r.stats.id].root.matrix;
+    if (r.stats.id === 'ark') {
+      const flat = m.clone().multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2));
+      this.waves.spawn(flat, '#5fd0ff', 7, 0.8); this.waves.spawn(flat, '#ffffff', 4, 0.5);
+      this.sparks(r, 50, '#7fe0ff');
+    } else {
+      const back = m.clone().multiply(new THREE.Matrix4().makeTranslation(0, 0.2, 2.6));
+      this.waves.spawn(back, '#ff7a1f', 3, 0.6); this.waves.spawn(back.clone().multiply(new THREE.Matrix4().makeTranslation(0, 0, 3)), '#ffd0a0', 2, 0.45);
+    }
+  }
+  sparks(r: Racer, n: number, color = '#ffb060') {
+    const p = this.track.point(r.dist + r.stats.radius, r.u, 0, this.v1).clone(); const c = new THREE.Color(color);
+    for (let i = 0; i < n; i++) this.particles.emit(p, this.v2.set(Math.random() - 0.5, Math.random() - 0.3, Math.random() - 0.5).normalize().multiplyScalar(15 + Math.random() * 35).addScaledVector(this.track.tan[this.track.idx(r.dist)], r.speed * 0.6), c, 0.4 + Math.random() * 0.5);
+  }
+  wallSparks(r: Racer) {
+    const side = Math.sign(r.u); const p = this.track.point(r.dist, r.u + side * r.stats.radius * 0.7, -0.5, this.v1).clone(); const c = new THREE.Color('#ffd27a');
+    const tan = this.track.tan[this.track.idx(r.dist)];
+    for (let i = 0; i < 3; i++) this.particles.emit(p, this.v2.copy(tan).multiplyScalar(r.speed * (0.4 + Math.random() * 0.4)).add(this.v3.set(Math.random() - 0.5, Math.random(), Math.random() - 0.5).multiplyScalar(8)), c, 0.3 + Math.random() * 0.3);
   }
 
   // ---------- render ----------
-  placeShip(r: Racer, m: ShipModel, t: number) {
-    const T = this.track; const bob = Math.sin(t * 2 + (r.isPlayer ? 0 : 1)) * 0.25;
-    const mat = T.matrix(r.dist, r.u, bob, 1);
-    const yaw = -Math.atan2(r.latVel, Math.max(10, r.speed)) * 0.8; const bank = -r.steerVis * (r.stats.id === 'ark' ? 0.25 : 0.55) - r.latVel * 0.01;
-    const local = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0, yaw, bank, 'YXZ'));
-    m.root.matrixAutoUpdate = false; m.root.matrix.copy(mat).multiply(local); m.root.matrixWorldNeedsUpdate = true;
-    const thrust = 0.3 + 0.7 * r.ctrl.throttle * (0.4 + 0.6 * r.speed / r.stats.maxSpeed) + (r.boosting ? 0.9 : 0);
-    m.flames.forEach((f, i) => { const k = thrust * (0.9 + 0.2 * Math.sin(t * 40 + i)); f.scale.set(1, 1, k); (f.material as THREE.MeshBasicMaterial).color.set(r.boosting ? '#ffd0a0' : '#ff7a1f'); });
-    const sh = m.shield.material as THREE.MeshBasicMaterial; sh.opacity = r.specialActive ? 0.16 + Math.sin(t * 20) * 0.06 : 0; m.shield.rotation.y = t * 2;
-    // phase slip ghosting
-    const ph = r.stats.id === 'nomade' && r.specialActive;
-    if (m.root.userData.ghost !== ph) {
-      m.root.userData.ghost = ph;
-      m.root.traverse((o) => { const mm = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
-        if (!mm || o === m.shield || m.flames.includes(o as THREE.Mesh) || !(mm as THREE.MeshStandardMaterial).isMeshStandardMaterial) return;
-        mm.transparent = ph; mm.opacity = ph ? 0.35 : 1; mm.needsUpdate = true; });
-    }
-    // engine trail
-    if (r.speed > 5 && Math.random() < 0.9) {
-      const back = this.v3.set(0, 0, 1).applyMatrix4(new THREE.Matrix4().extractRotation(m.root.matrix));
-      const pp = this.v4.setFromMatrixPosition(m.root.matrix).addScaledVector(back, r.stats.id === 'ark' ? 5 : 3);
-      this.particles.emit(pp.add(this.v2.set((Math.random() - .5) * 2, (Math.random() - .5), (Math.random() - .5) * 2)), back.clone().multiplyScalar(4), new THREE.Color(r.boosting ? '#ffc890' : '#ff6a20').multiplyScalar(0.7), 0.5);
+  private tmpM = new THREE.Matrix4(); private rotM = new THREE.Matrix4();
+  placeShip(r: Racer, m: ShipModel, t: number, dt: number) {
+    const T = this.track; const st = r.stats; const bob = Math.sin(t * (st.id === 'ark' ? 1.2 : 2.4) + (r.isPlayer ? 0 : 1)) * (st.id === 'ark' ? 0.15 : 0.25);
+    const mat = T.matrix(r.dist, r.u, bob + (r.drift * 0.2), 1, this.tmpM);
+    const yaw = -Math.atan2(r.latVel, Math.max(10, r.speed)) * 0.8 - r.steerIn * r.drift * (st.id === 'ark' ? 0.25 : 0.45);
+    const pitch = (r.ctrl.throttle - r.ctrl.brake) * -0.03 - r.boostLevel * 0.04;
+    m.root.matrixAutoUpdate = false; m.root.matrix.copy(mat).multiply(this.rotM.makeRotationFromEuler(new THREE.Euler(pitch, yaw, r.bank, 'YXZ'))); m.root.matrixWorldNeedsUpdate = true;
+    // flames: Ark = steady orange torches; Nomade = blue-white jets that turn orange in Overdrive
+    const od = r.overdrive; const thrust = 0.25 + 0.75 * r.ctrl.throttle * (0.4 + 0.6 * Math.min(1, r.speed / st.maxSpeed)) + r.boostLevel * 0.9 + (od ? 1.8 : 0);
+    const fc = st.id === 'ark' ? (r.boostLevel > 0.3 ? '#ffc070' : '#ff7a1f') : od ? '#ff8a20' : r.boostLevel > 0.3 ? '#e8f8ff' : '#7fd8ff';
+    m.flames.forEach((f, i) => { const k = thrust * (0.88 + 0.24 * Math.sin(t * (st.id === 'ark' ? 25 : 55) + i * 1.3)); f.scale.set(od ? 1.4 : 1, od ? 1.4 : 1, k); (f.material as THREE.MeshBasicMaterial).color.set(fc); });
+    // energy shield: snaps open on activation, flickers as it expires
+    const sh = m.shield.material as THREE.ShaderMaterial; const elapsed = st.specialDuration - r.specialT;
+    let k = 0; if (r.shielded) { k = Math.min(1, elapsed * 4) * (r.specialT < 0.8 ? (Math.sin(t * 40) > 0 ? 1 : 0.3) : 1); }
+    sh.uniforms.k.value = k; sh.uniforms.t.value = t; const pop = r.shielded ? 1 + Math.max(0, 0.3 - elapsed) * 1.5 : 1; m.shield.scale.set(pop, 0.55 * pop, pop); m.shield.visible = k > 0;
+    // exhaust trails & particles
+    const rot = new THREE.Matrix4().extractRotation(m.root.matrix); const back = this.v3.set(0, 0, 1).applyMatrix4(rot); const right = this.v4.set(1, 0, 0).applyMatrix4(rot);
+    const trails = this.trails[st.id]; const offs = st.id === 'ark' ? [[-1.4, 4.6], [1.4, 4.6]] : [[-0.55, 2.6], [0.55, 2.6]];
+    trails.forEach((tr, i) => {
+      const lp = new THREE.Vector3(offs[i][0], 0.1, offs[i][1]).applyMatrix4(m.root.matrix);
+      tr.color.set(od ? '#ff7a1f' : r.boostLevel > 0.3 ? st.trail.boost : st.trail.color);
+      tr.intensity = Math.min(1, 0.25 + r.speed / st.maxSpeed * 0.5 + r.boostLevel * 0.4 + (od ? 0.6 : 0));
+      tr.width = (st.id === 'ark' ? 0.45 : 0.14) * (od ? 2 : 1 + r.boostLevel * 0.5);
+      if (tr.last && tr.last.distanceTo(lp) > 15) tr.reset();
+      tr.push(lp, right);
+    });
+    if (r.speed > 3) {
+      const n = Math.round(st.trail.rate * (1 + r.boostLevel * 2 + (od ? 4 : 0)) * dt * 60);
+      const col = new THREE.Color(od ? '#ff8a30' : r.boostLevel > 0.3 ? st.trail.boost : st.trail.color);
+      for (let j = 0; j < n; j++) {
+        const o = offs[j % 2]; const pp = new THREE.Vector3(o[0], 0.1, o[1] + 0.5).applyMatrix4(m.root.matrix).add(this.v2.set((Math.random() - .5), (Math.random() - .5), (Math.random() - .5)).multiplyScalar(st.id === 'ark' ? 1.5 : 0.4));
+        const vel = back.clone().multiplyScalar(st.id === 'ark' ? 6 : 18).add(this.v2.set(Math.random() - .5, Math.random() - .5, Math.random() - .5).multiplyScalar(st.id === 'ark' ? 4 : 1.5));
+        if (st.id === 'ark') this.smoke.emit(pp, vel, col.clone().multiplyScalar(0.35), 0.9 + Math.random() * 0.5);
+        else this.particles.emit(pp, vel, col.clone().multiplyScalar(0.8), od ? 0.9 : 0.4);
+      }
     }
   }
 
@@ -242,38 +283,52 @@ class Game {
       this.camera.position.copy(pos); this.camera.up.copy(this.v1.copy(T.up[T.idx(s)])); this.camera.lookAt(look); this.camera.fov = 65; this.camera.updateProjectionMatrix(); return;
     }
     const st = p.stats; const up = this.v1.copy(T.up[T.idx(p.dist)]);
-    const shake = p.shake * 0.6; const sx = (Math.random() - 0.5) * shake, sy = (Math.random() - 0.5) * shake;
-    let target: THREE.Vector3, look: THREE.Vector3;
+    // layered-sine shake: impacts + ability kick + high-speed rumble
+    this.shakeT = Math.max(0, this.shakeT - dt);
+    const amp = p.shake * 0.7 + this.shakeT * 0.8 + Math.max(0, p.speed - 80) * 0.004 + (p.overdrive ? 0.12 : 0);
+    const sx = (Math.sin(t * 37) + Math.sin(t * 61) * 0.5) * amp * 0.5, sy = (Math.sin(t * 43 + 1) + Math.sin(t * 71) * 0.5) * amp * 0.5;
+    let look: THREE.Vector3;
     if (this.camMode === 'cockpit') {
-      const c = st.cockpit; target = new THREE.Vector3(c.x, c.y, c.z).applyMatrix4(this.models[st.id].root.matrix);
+      const c = st.cockpit; const target = new THREE.Vector3(c.x, c.y, c.z).applyMatrix4(this.models[st.id].root.matrix);
       look = T.point(p.dist + 40, p.u + p.latVel * 0.3, c.y);
-      this.camPos.copy(target); this.camUp.copy(up).applyAxisAngle(T.tan[T.idx(p.dist)], -p.steerVis * 0.12);
+      this.camPos.copy(target); this.camUp.copy(up).applyAxisAngle(T.tan[T.idx(p.dist)], p.bank * 0.4);
     } else {
-      target = T.point(p.dist - st.camBack - p.speed * 0.03, p.u * 0.85, st.camUp); look = T.point(p.dist + 18, p.u, 1);
+      const target = T.point(p.dist - st.camBack - p.speed * 0.03 - p.boostLevel * 2, p.u * 0.85 - p.latVel * 0.04, st.camUp - p.boostLevel * 0.6);
+      look = T.point(p.dist + 18 + p.speed * 0.08, p.u + p.latVel * 0.15, 1);
       if (this.camPos.distanceTo(target) > 60) this.camPos.copy(target);
-      this.camPos.lerp(target, 1 - Math.exp(-dt * 8)); this.camUp.lerp(up, 1 - Math.exp(-dt * 4)).normalize();
+      this.camPos.lerp(target, 1 - Math.exp(-dt * (st.id === 'ark' ? 6 : 9)));
+      this.camUp.lerp(up.clone().applyAxisAngle(T.tan[T.idx(p.dist)], p.bank * 0.25), 1 - Math.exp(-dt * 4)).normalize();
     }
-    this.camera.position.copy(this.camPos).add(this.v3.set(sx, sy, 0)); this.camera.up.copy(this.camUp); this.camera.lookAt(look);
-    const fov = 68 + Math.min(1, p.speed / 110) * 10 + (p.boosting ? 8 : 0); this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 4); this.camera.updateProjectionMatrix();
+    this.camera.position.copy(this.camPos).add(this.v3.set(sx, sy, 0).applyQuaternion(this.camera.quaternion)); this.camera.up.copy(this.camUp); this.camera.lookAt(look);
+    this.fovKick = Math.max(0, this.fovKick - dt * 12);
+    const fov = 68 + Math.min(1, p.speed / 110) * 10 + p.boostLevel * 6 + (p.overdrive ? 8 : 0) + this.fovKick;
+    this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 5); this.camera.updateProjectionMatrix();
     this.models[st.id].root.visible = this.camMode !== 'cockpit';
   }
 
-  updateHUD() {
+  updateHUD(dt: number) {
     const p = this.player, r = this.rival;
     $('#h-speed').textContent = String(Math.round(p.speed * 4));
+    const sb = $('#h-spdbar'); sb.style.width = Math.min(100, p.speed / (p.stats.maxSpeed * 1.4) * 100) + '%'; sb.classList.toggle('over', p.speed > p.stats.maxSpeed);
     $('#h-lap').textContent = `${Math.min(LAPS, p.lap + 1)}/${LAPS}`;
     const ahead = p.finished ? (!r.finished || p.finishTime <= r.finishTime) : r.finished ? false : p.dist >= r.dist;
     $('#h-pos').textContent = ahead ? '1st' : '2nd';
-    $('#h-time').textContent = fmt(this.raceTime);
-    const gap = (p.dist - r.dist) / Math.max(20, p.speed); $('#h-gap').textContent = (gap >= 0 ? '+' : '−') + Math.abs(gap).toFixed(1);
-    $('#h-boost').style.width = p.energy + '%';
+    $('#h-time').textContent = fmt(this.raceTime); $('#h-split').textContent = this.splitText;
+    const gm = Math.round((p.dist - r.dist) * 10); $('#h-gap').textContent = (gm >= 0 ? '+' : '−') + Math.abs(gm) + ' m';
+    $('#h-boost').style.width = p.energy + '%'; $('#h-boostpct').textContent = Math.round(p.energy) + '%';
     const sp = p.specialActive ? (p.specialT / p.stats.specialDuration) : 1 - p.specialCd / p.stats.specialCooldown;
-    $('#h-special').style.width = sp * 100 + '%'; $('#h-special').parentElement!.classList.toggle('ready', p.specialCd <= 0);
-    $('#h-spname').textContent = p.specialCd <= 0 ? `${p.stats.special} · READY` : p.stats.special;
+    const spb = $('#h-special'); spb.style.width = sp * 100 + '%'; spb.parentElement!.classList.toggle('ready', p.specialCd <= 0); spb.parentElement!.classList.toggle('active', p.specialActive);
+    $('#h-spname').textContent = p.specialActive ? `${p.stats.special} · ACTIVE` : p.specialCd <= 0 ? `${p.stats.special} · READY [SPACE]` : `${p.stats.special} · ${p.specialCd.toFixed(1)}s`;
+    // checkpoint progress pips (4 per lap)
+    const cps = $('#h-cps'); if (cps.childElementCount !== LAPS * 4) cps.innerHTML = Array.from({ length: LAPS * 4 }, (_, i) => `<i class="${i % 4 === 0 && i ? 'lapgap' : ''}"></i>`).join('');
+    const done = p.cpTotal; Array.from(cps.children).forEach((c, i) => { c.classList.toggle('done', i < done); c.classList.toggle('next', i === done); });
     const sec = this.track.section(p.dist);
     if (sec !== this.lastSection) { this.lastSection = sec; const e = $('#h-section'); e.textContent = SECTION_NAMES[sec]; e.classList.add('show'); setTimeout(() => e.classList.remove('show'), 2500); }
+    this.hitFlash = Math.max(0, this.hitFlash - dt);
+    $('#h-vignette').className = 'vignette ' + (this.hitFlash > 0 ? 'hit' : p.shielded ? 'shield' : p.overdrive ? 'overdrive' : p.boosting ? 'boost' : '');
     this.drawMinimap();
   }
+
   private mm?: { pts: [number, number][] };
   drawMinimap() {
     const cv = $<HTMLCanvasElement>('#minimap'); const g = cv.getContext('2d')!; const T = this.track;
@@ -309,25 +364,35 @@ class Game {
     if (this.state === 'countdown') {
       const before = Math.ceil(this.countdown); this.countdown -= dt; const now = Math.ceil(this.countdown);
       const cd = $('#countdown'); cd.textContent = now > 0 ? String(Math.min(3, now)) : 'GO';
-      if (now !== before) this.sfx.blip(now > 0 ? 440 : 880, 0.25, 'square', 0.2);
+      if (now !== before) this.sfx.countdown(now <= 0);
       if (this.countdown <= 0) { this.show('race'); this.flash('GO', 0.8); this.raceTime = 0; this.player.lapStart = this.rival.lapStart = 0; }
     } else if (this.state === 'race') {
       this.acc += dt; while (this.acc >= DT) { this.step(DT); this.acc -= DT; }
     }
     if (this.flashT > 0 && (this.flashT -= dt) <= 0) $('#h-flash').classList.remove('show');
+    const racing = this.state === 'race' || this.state === 'countdown' || this.state === 'paused';
     if (this.state === 'select') {
       this.previewModels.ark.root.rotation.y = t * 0.4; this.previewModels.nomade.root.rotation.y = -t * 0.5 + 1;
-      const sel = this.chosen; (['ark', 'nomade'] as ShipId[]).forEach((k) => { const m = this.previewModels[k].root; m.position.y = (k === sel ? 0.6 : 0) + Math.sin(t * 1.5 + (k === 'ark' ? 0 : 2)) * 0.15; m.updateMatrix(); this.previewModels[k].flames.forEach((f) => f.scale.set(1, 1, k === sel ? 1 : 0.4)); });
+      const sel = this.chosen; (['ark', 'nomade'] as ShipId[]).forEach((k) => { const m = this.previewModels[k].root; m.position.y = (k === sel ? 0.6 : 0) + Math.sin(t * 1.5 + (k === 'ark' ? 0 : 2)) * 0.15; m.updateMatrix(); this.previewModels[k].flames.forEach((f) => { f.scale.set(1, 1, k === sel ? 1 : 0.4); (f.material as THREE.MeshBasicMaterial).color.set(k === 'ark' ? '#ff7a1f' : '#7fd8ff'); }); });
       this.renderPass.scene = this.preview; this.renderPass.camera = this.previewCam;
+      this.sfx.engine(this.chosen, 0, 0, 0, false, false, false, false);
     } else {
-      this.world.update(t);
-      this.placeShip(this.player, this.models[this.player.stats.id], t); this.placeShip(this.rival, this.models[this.rival.stats.id], t);
-      this.particles.update(dt);
+      this.world.update(t, this.raceTime);
+      if (this.state !== 'paused') {
+        this.placeShip(this.player, this.models[this.player.stats.id], t, dt); this.placeShip(this.rival, this.models[this.rival.stats.id], t, dt);
+        this.particles.update(dt); this.smoke.update(dt); this.waves.update(dt);
+      }
       this.updateCamera(dt, t);
-      this.speedLines.update(dt, this.state === 'race' ? this.player.speed : 0, this.player.boosting);
-      if (this.state === 'race' || this.state === 'countdown' || this.state === 'paused') this.updateHUD();
+      const p = this.player;
+      this.speedLines.setColor(p.overdrive ? '#ffb070' : p.boostLevel > 0.3 ? '#ffe2c0' : '#cfefff');
+      this.speedLines.update(this.state === 'paused' ? 0 : dt, this.state === 'race' ? p.speed + (p.overdrive ? 40 : 0) : 0, p.boostLevel > 0.3 || p.overdrive);
+      const sec = this.track.section(racing ? p.dist : t * 40);
+      this.world.sectionLight(sec, dt);
+      if (racing) this.updateHUD(dt);
       this.renderPass.scene = this.scene; this.renderPass.camera = this.camera;
-      this.sfx.engine(Math.min(1, this.player.speed / 110), this.player.boosting, this.player.stats.id === 'ark', this.state === 'race' || this.state === 'countdown');
+      const live = this.state === 'race' || this.state === 'countdown';
+      this.sfx.engine(p.stats.id, Math.min(1, p.speed / 120), live ? p.ctrl.throttle : 0, p.boostLevel, live, p.scraping, p.shielded, p.overdrive);
+      this.sfx.ambient(sec, racing);
     }
     if (store.data.settings.quality === 'high') this.composer.render(); else this.renderer.render(this.renderPass.scene, this.renderPass.camera);
   }

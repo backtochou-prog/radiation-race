@@ -16,7 +16,10 @@ function raw(t: number, out: THREE.Vector3) {
   return out.set(r * Math.cos(th), y, r * Math.sin(th));
 }
 
-export interface Obstacle { s: number; u: number; r: number; kind: 'asteroid' | 'pillar' | 'crate' | 'rock'; alive: boolean; respawn: number; index: number; }
+export interface Obstacle { s: number; u: number; r: number; kind: 'asteroid' | 'pillar' | 'crate' | 'rock' | 'sweeper'; alive: boolean; respawn: number; index: number; amp?: number; freq?: number; phase?: number; }
+export interface BoostPad { s: number; u: number; len: number; }
+/** Narrow choke points inside the industrial corridor (t fraction, half-length in t). */
+export const CHOKES = [0.43, 0.53, 0.6];
 
 /** Seeded RNG so the circuit is identical every race. */
 export function rng(seed: number) { return () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }; }
@@ -28,6 +31,9 @@ export class Track {
   curv: Float32Array; width: Float32Array;
   obstacles: Obstacle[] = [];
   gates: number[] = [];
+  pads: BoostPad[] = [];
+  /** race clock used by moving obstacles (set by the game each step) */
+  time = 0;
   checkpoints = [0.25, 0.5, 0.75, 1.0];
 
   constructor() {
@@ -64,7 +70,8 @@ export class Track {
     for (let i = 0; i < N; i++) {
       const t = i / N; const w = industrialWeight(t);
       const bio = smooth(0.65, 0.69, t) * (1 - smooth(0.985, 1.0, t));
-      this.width[i] = 22 * (1 - w) * (1 - bio) + 11 * w + 16 * bio;
+      let choke = 0; for (const c of CHOKES) choke = Math.max(choke, 1 - smooth(0.006, 0.014, Math.abs(t - c)));
+      this.width[i] = 22 * (1 - w) * (1 - bio) + (11 - 3.5 * choke) * w + 16 * bio;
     }
     this.buildObstacles();
   }
@@ -74,6 +81,8 @@ export class Track {
   idx(s: number) { return Math.floor((this.wrap(s) / this.length) * this.N) % this.N; }
   curvature(s: number) { return this.curv[this.idx(s)]; }
   halfWidth(s: number) { return this.width[this.idx(s)]; }
+  /** Current lateral position of an obstacle (sweepers slide across the corridor). */
+  obstacleU(o: Obstacle, t = this.time) { return o.amp ? o.u + o.amp * Math.sin(t * (o.freq || 1) + (o.phase || 0)) : o.u; }
 
   /** Interpolated frame at arc length s. */
   frame(s: number, p: THREE.Vector3, t: THREE.Vector3, r: THREE.Vector3, u: THREE.Vector3) {
@@ -109,6 +118,9 @@ export class Track {
         s += 55 + R() * 35;
       } else if (sec === 1) {
         const side = R() < 0.5 ? -1 : 1;
+        const nearChoke = CHOKES.some((c) => Math.abs(s / L - c) < 0.02);
+        if (nearChoke) { s += 40; continue; }
+        if (R() < 0.3) { add(s, 0, 2.2, 'sweeper'); const o = this.obstacles[this.obstacles.length - 1]; o.amp = W - 3.5; o.freq = 0.9 + R() * 0.6; o.phase = R() * 6.28; s += 80; continue; }
         add(s, side * (W - 3.2 - R() * 2), 2.6, R() < 0.5 ? 'pillar' : 'crate');
         if (R() < 0.35) add(s + 30, -side * (2 + R() * 3), 2.0, 'crate');
         s += 70 + R() * 30;
@@ -118,5 +130,10 @@ export class Track {
       }
     }
     for (let s = 120; s < L * SECTION_BOUNDS[0]; s += 150) this.gates.push(s);
+    for (let s = 200; s < L * SECTION_BOUNDS[0] - 60; s += 330) this.pads.push({ s: s + 40, u: (R() * 2 - 1) * 12, len: 36 });
+    for (let s = L * 0.7; s < L * 0.97; s += 420) this.pads.push({ s, u: (R() * 2 - 1) * 8, len: 30 });
+    // keep pads clear of obstacles
+    this.obstacles = this.obstacles.filter((o) => !this.pads.some((p) => o.s > p.s - 12 && o.s < p.s + p.len + 12 && Math.abs(o.u - p.u) < o.r + 6));
+    this.obstacles.forEach((o, i) => (o.index = i));
   }
 }

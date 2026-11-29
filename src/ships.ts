@@ -9,22 +9,32 @@ export interface ShipStats {
   mass: number; boostMul: number; boostDrain: number; radius: number;
   special: string; specialDesc: string; specialCooldown: number; specialDuration: number;
   camBack: number; camUp: number; cockpit: THREE.Vector3;
+  /** handling feel */
+  steerResponse: number; boostRamp: number; boostKick: number; accelCurve: number; coastDrag: number;
+  highSpeedLoss: number; driftTurn: number; driftGrip: number; bankMax: number; bankRate: number;
+  trail: { color: string; boost: string; size: number; rate: number };
   bars: { speed: number; accel: number; handling: number; armour: number };
 }
 
 export const SHIPS: Record<ShipId, ShipStats> = {
   ark: {
     id: 'ark', name: 'THE ARK', tagline: 'Concentric industrial hauler. Unstoppable once it gets moving.',
-    maxSpeed: 96, accel: 15, brake: 30, turn: 46, grip: 1.7, drift: 1.0, mass: 2.2, boostMul: 1.32, boostDrain: 26, radius: 3.6,
-    special: 'BULWARK PULSE', specialDesc: 'Radial shield: smashes obstacles, shoves rivals', specialCooldown: 12, specialDuration: 3.2,
+    maxSpeed: 98, accel: 17, brake: 30, turn: 50, grip: 1.6, drift: 1.0, mass: 2.2, boostMul: 1.3, boostDrain: 24, radius: 3.6,
+    special: 'ENERGY SHIELD', specialDesc: 'Energy field: shrugs off impacts, smashes debris', specialCooldown: 13, specialDuration: 4,
     camBack: 17, camUp: 6.5, cockpit: new THREE.Vector3(0, 1.6, -3.2),
+    steerResponse: 3.2, boostRamp: 1.4, boostKick: 2.4, accelCurve: 1.5, coastDrag: 2.5,
+    highSpeedLoss: 0.42, driftTurn: 0.45, driftGrip: 0.55, bankMax: 0.2, bankRate: 2.2,
+    trail: { color: '#ff6a1a', boost: '#ffc070', size: 1.1, rate: 4 },
     bars: { speed: 0.92, accel: 0.45, handling: 0.4, armour: 0.95 },
   },
   nomade: {
     id: 'nomade', name: 'THE NOMADE', tagline: 'Modular explorer. Light, twitchy, merciless in the corners.',
-    maxSpeed: 90, accel: 30, brake: 46, turn: 82, grip: 3.4, drift: 0.65, mass: 1.0, boostMul: 1.3, boostDrain: 30, radius: 2.2,
-    special: 'PHASE SLIP', specialDesc: 'Phase through matter with a speed surge', specialCooldown: 9, specialDuration: 1.6,
+    maxSpeed: 91, accel: 32, brake: 48, turn: 84, grip: 3.4, drift: 0.65, mass: 1.0, boostMul: 1.28, boostDrain: 30, radius: 2.2,
+    special: 'OVERDRIVE', specialDesc: 'Engines past redline: violent speed surge', specialCooldown: 11, specialDuration: 2.6,
     camBack: 11, camUp: 4, cockpit: new THREE.Vector3(0, 0.75, -1.9),
+    steerResponse: 9, boostRamp: 4.5, boostKick: 1.5, accelCurve: 2.6, coastDrag: 7,
+    highSpeedLoss: 0.18, driftTurn: 0.95, driftGrip: 0.35, bankMax: 0.7, bankRate: 7,
+    trail: { color: '#7fd8ff', boost: '#e8f8ff', size: 0.45, rate: 2 },
     bars: { speed: 0.82, accel: 0.95, handling: 0.95, armour: 0.35 },
   },
 };
@@ -43,8 +53,17 @@ function flame(len: number, rad: number) {
 }
 
 function shieldMesh(r: number, color: string) {
-  const m = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, wireframe: true });
-  const s = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 2), m); s.scale.set(1, 0.55, 1); return s;
+  const m = new THREE.ShaderMaterial({
+    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+    uniforms: { c: { value: new THREE.Color(color) }, k: { value: 0 }, t: { value: 0 } },
+    vertexShader: 'varying vec3 n; varying vec3 v; varying vec3 p; void main(){ vec4 mv = modelViewMatrix*vec4(position,1.); n = normalize(normalMatrix*normal); v = normalize(-mv.xyz); p = position; gl_Position = projectionMatrix*mv; }',
+    fragmentShader: `uniform vec3 c; uniform float k; uniform float t; varying vec3 n; varying vec3 v; varying vec3 p;
+      void main(){ float f = pow(1.0 - abs(dot(n, v)), 2.2);
+        float hex = step(0.92, fract(p.x*1.6 + sin(p.z*1.6)*0.3)) + step(0.92, fract(p.z*1.6 + t*0.5));
+        float band = smoothstep(0.15, 0.0, abs(fract(p.y*0.6 - t*1.2) - 0.5));
+        gl_FragColor = vec4(c * (f*1.6 + hex*0.25 + band*0.3), (f + hex*0.15 + band*0.1) * k); }`,
+  });
+  const s = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 4), m); s.scale.set(1, 0.55, 1); return s;
 }
 
 export function buildArk(): ShipModel {
@@ -89,7 +108,7 @@ export function buildArk(): ShipModel {
   // forward sensor prongs
   [-0.9, 0.9].forEach((x) => { const p = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 1.6), steel); p.position.set(x, 0.15, -4.4); root.add(p); });
   const nav = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 8), new THREE.MeshBasicMaterial({ color: '#7ff' })); nav.position.set(0, 0.2, -5.2); root.add(nav);
-  const shield = shieldMesh(5.4, '#ffa34d'); root.add(shield);
+  const shield = shieldMesh(5.6, '#5fd0ff'); root.add(shield);
   return { root, flames, shield };
 }
 

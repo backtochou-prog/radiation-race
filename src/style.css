@@ -67,3 +67,21 @@ select, input[type=range] { font: inherit; background: #0d1520; color: var(--ink
   .chip { min-width: 0; padding: 4px 8px; } .chip b { font-size: 15px; } #minimap { width: 90px; height: 90px; top: 70px; }
   button { min-width: 150px; padding: 10px 16px; }
 }
+
+.chip.wide { min-width: 130px; position: relative; }
+.split { position: absolute; left: 100%; top: 6px; margin-left: 8px; display: none; font-size: 12px; letter-spacing: .1em; color: var(--dim); white-space: nowrap; }
+.cps { position: absolute; top: 72px; left: 50%; transform: translateX(-50%); display: flex; gap: 4px; }
+.cps i { width: 18px; height: 4px; background: #1b2635; transition: background .3s; }
+.cps i.lapgap { margin-left: 8px; }
+.cps i.done { background: var(--cy); } .cps i.next { background: #c9ff5a; animation: pulse 1s infinite; }
+@keyframes pulse { 50% { opacity: .35; } }
+.section-name { top: 92px; }
+.spdbar { width: 120px; height: 3px; background: #121b27; margin-top: 4px; } .spdbar i { display: block; height: 100%; background: #dbe6f2; }
+.spdbar i.over { background: var(--or); box-shadow: 0 0 8px var(--or); }
+.bar.sp.active i { background: linear-gradient(90deg, #ffb060, #fff); box-shadow: 0 0 12px var(--or); }
+.vignette { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .25s; }
+.vignette.boost { opacity: 1; background: radial-gradient(ellipse at center, transparent 55%, rgba(255,122,31,.18)); }
+.vignette.shield { opacity: 1; background: radial-gradient(ellipse at center, transparent 50%, rgba(95,208,255,.22)); }
+.vignette.overdrive { opacity: 1; background: radial-gradient(ellipse at center, transparent 40%, rgba(255,110,20,.32)); }
+.vignette.hit { opacity: 1; background: radial-gradient(ellipse at center, transparent 45%, rgba(255,40,40,.3)); transition: none; }
+@media (max-width: 760px) { .cps { top: 52px; } .cps i { width: 10px; } .split { display: none; } }
