@@ -12,7 +12,10 @@ import { Racer } from './racer';
 import { AIDriver } from './ai';
 import { Input } from './input';
 import { Sfx } from './audio';
-import { SpeedLines, Particles, Trail, Shockwaves } from './effects';
+import { SpeedLines, Particles, Trail, Shockwaves, SheetBursts } from './effects';
+import { spriteSheet, iconUrl, setAnisotropy } from './texlib';
+import { shipOptions } from './ships';
+import { setSeason, Season } from './trees';
 import { store, fmt } from './storage';
 
 type State = 'menu' | 'settings' | 'select' | 'countdown' | 'race' | 'paused' | 'results';
@@ -28,7 +31,7 @@ class Game {
   state: State = 'menu'; chosen: ShipId = 'nomade';
   player!: Racer; rival!: Racer; ai = new AIDriver(0.85); autopilot: AIDriver | null = null;
   raceTime = 0; countdown = 0; acc = 0; clock = new THREE.Clock(); t = 0;
-  camMode = store.data.settings.camera; speedLines: SpeedLines; particles: Particles; smoke: Particles; waves: Shockwaves;
+  camMode = store.data.settings.camera; speedLines: SpeedLines; particles: Particles; smoke: Particles; exhaust: Particles; waves: Shockwaves; bursts: SheetBursts;
   trails: Record<ShipId, Trail[]> = { ark: [], nomade: [] }; shakeT = 0; fovKick = 0; hitFlash = 0; splitText = '';
   camPos = new THREE.Vector3(); camUp = new THREE.Vector3(0, 1, 0); lastSection = -1; flashT = 0; rivalPhaseShown = false;
   private v1 = new THREE.Vector3(); private v2 = new THREE.Vector3(); private v3 = new THREE.Vector3(); private v4 = new THREE.Vector3();
@@ -41,9 +44,15 @@ class Game {
     this.renderer.info.autoReset = false; this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.05;
     const pm = new THREE.PMREMGenerator(this.renderer); const env = pm.fromScene(new RoomEnvironment(), 0.04).texture;
     this.scene.environment = env; this.scene.environmentIntensity = 0.35; this.preview.environment = env; this.preview.environmentIntensity = 0.8;
+    setAnisotropy(this.renderer.capabilities.getMaxAnisotropy());
+    setSeason(store.data.settings.season as Season);
     this.world = new World(this.track, this.scene, store.data.settings.quality);
     this.scene.add(this.camera);
-    this.speedLines = new SpeedLines(this.camera); this.particles = new Particles(this.scene, 1500, 0.35); this.smoke = new Particles(this.scene, 900, 1.3); this.waves = new Shockwaves(this.scene);
+    this.speedLines = new SpeedLines(this.camera); // library sprite sheets: 26 sparks, 25 exhaust (Ark smoke + Nomade jets), 27 shield bursts
+    this.particles = new Particles(this.scene, 1200, 0.6, spriteSheet('26_Spark_Sprites'), 16);
+    this.smoke = new Particles(this.scene, 900, 1.6, spriteSheet('25_Exhaust_Sprites'), 8);
+    this.exhaust = new Particles(this.scene, 700, 0.5, spriteSheet('25_Exhaust_Sprites'), 14);
+    this.bursts = new SheetBursts(this.scene, () => spriteSheet('27_Shield_Effect_Sprites')); this.waves = new Shockwaves(this.scene);
     this.composer = new EffectComposer(this.renderer); this.renderPass = new RenderPass(this.scene, this.camera);
     this.bloom = new UnrealBloomPass(new THREE.Vector2(512, 512), 0.75, 0.5, 0.82);
     this.composer.addPass(this.renderPass); this.composer.addPass(this.bloom); this.composer.addPass(new OutputPass());
@@ -55,11 +64,14 @@ class Game {
   }
 
   async init() {
+    // glass transmission re-renders the whole scene: race ships use opacity-mapped glass, the select-screen previews get real transmission
+    shipOptions.transmission = false;
     const [a, n] = await Promise.all([loadShip('ark'), loadShip('nomade')]);
     this.models.ark = a; this.models.nomade = n; this.scene.add(a.root, n.root);
     // exhaust ribbons: one per Ark engine pair side, one per Nomade nacelle
     this.trails.ark = [0, 1].map(() => new Trail(this.scene, 7));
     this.trails.nomade = [0, 1].map(() => new Trail(this.scene, 7));
+    shipOptions.transmission = store.data.settings.quality === 'high';
     const [pa, pn] = await Promise.all([loadShip('ark'), loadShip('nomade')]);
     this.previewModels.ark = pa; this.previewModels.nomade = pn;
     pa.root.position.set(-5.5, 0, 0); pn.root.position.set(5.5, 0, 0); pn.root.scale.setScalar(1.5); this.preview.add(pa.root, pn.root);
@@ -75,13 +87,15 @@ class Game {
     document.querySelectorAll<HTMLElement>('.card').forEach((c) => {
       const s = SHIPS[c.dataset.ship as ShipId];
       const bar = (k: string, v: number) => `<div class="stat">${k}<div><i style="width:${v * 100}%"></i></div></div>`;
-      c.innerHTML = `<h3>${s.name}</h3><p>${s.tagline}</p>${bar('TOP SPEED', s.bars.speed)}${bar('ACCEL', s.bars.accel)}${bar('HANDLING', s.bars.handling)}${bar('ARMOUR', s.bars.armour)}<div class="abil">SPACE · ${s.special} — ${s.specialDesc}</div>`;
+      c.innerHTML = `<img class="icon" src="${iconUrl(s.id)}" alt="" /><h3>${s.name}</h3><p>${s.tagline}</p>${bar('TOP SPEED', s.bars.speed)}${bar('ACCEL', s.bars.accel)}${bar('HANDLING', s.bars.handling)}${bar('ARMOUR', s.bars.armour)}<div class="abil">SPACE · ${s.special} — ${s.specialDesc}</div>`;
       c.addEventListener('click', () => { if (this.chosen === c.dataset.ship) this.act('go'); else this.pick(c.dataset.ship as ShipId); });
     });
     const S = store.data.settings;
     const cam = $<HTMLSelectElement>('#set-camera'), q = $<HTMLSelectElement>('#set-quality'), vol = $<HTMLInputElement>('#set-volume');
     const sfxV = $<HTMLInputElement>('#set-sfx'), ambV = $<HTMLInputElement>('#set-amb');
     cam.value = S.camera; q.value = S.quality; vol.value = String(S.volume); sfxV.value = String(S.sfxVolume); ambV.value = String(S.ambientVolume);
+    const seasonSel = $<HTMLSelectElement>('#set-season'); seasonSel.value = S.season;
+    seasonSel.onchange = () => { S.season = seasonSel.value as Season; setSeason(S.season); store.save(); };
     sfxV.oninput = () => { S.sfxVolume = +sfxV.value; this.sfx.setVolume('sfx', S.sfxVolume); store.save(); this.sfx.tone(520, 0.08); };
     ambV.oninput = () => { S.ambientVolume = +ambV.value; this.sfx.setVolume('ambient', S.ambientVolume); store.save(); };
     cam.onchange = () => { S.camera = this.camMode = cam.value as 'chase'; store.save(); };
@@ -143,7 +157,7 @@ class Game {
     this.player = new Racer(SHIPS[id], true, LAPS); this.rival = new Racer(SHIPS[other], false, LAPS);
     this.player.u = -6; this.rival.u = 6; this.player.dist = this.rival.dist = 4;
     this.track.obstacles.forEach((o) => { o.alive = true; this.world.setObstacleVisible(o.index, true); });
-    this.raceTime = 0; this.track.time = 0; this.lastSection = -1; this.particles.clear(); this.smoke.clear(); this.ai = new AIDriver(0.97); this.splitText = ''; Object.values(this.trails).flat().forEach((t) => t.reset());
+    this.raceTime = 0; this.track.time = 0; this.lastSection = -1; this.particles.clear(); this.smoke.clear(); this.exhaust.clear(); this.ai = new AIDriver(0.97); this.splitText = ''; Object.values(this.trails).flat().forEach((t) => t.reset());
   }
   startRace(id: ShipId) {
     this.setupRace(id); this.countdown = 3.999; this.show('countdown'); this.clock.getDelta();
@@ -231,7 +245,7 @@ class Game {
     const m = this.models[r.stats.id].root.matrix;
     if (r.stats.id === 'ark') {
       const flat = m.clone().multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2));
-      this.waves.spawn(flat, '#5fd0ff', 7, 0.8); this.waves.spawn(flat, '#ffffff', 4, 0.5);
+      this.waves.spawn(flat, '#5fd0ff', 7, 0.8); this.bursts.spawn(new THREE.Vector3().setFromMatrixPosition(m), 16, 0.7, '#9fe8ff');
       this.sparks(r, 50, '#7fe0ff');
     } else {
       const back = m.clone().multiply(new THREE.Matrix4().makeTranslation(0, 0.2, 2.6));
@@ -260,6 +274,9 @@ class Game {
     const od = r.overdrive; const thrust = 0.25 + 0.75 * r.ctrl.throttle * (0.4 + 0.6 * Math.min(1, r.speed / st.maxSpeed)) + r.boostLevel * 0.9 + (od ? 1.8 : 0);
     const fc = st.id === 'ark' ? (r.boostLevel > 0.3 ? '#ffc070' : '#ff7a1f') : od ? '#ff8a20' : r.boostLevel > 0.3 ? '#e8f8ff' : '#7fd8ff';
     m.flames.forEach((f, i) => { const k = thrust * (0.88 + 0.24 * Math.sin(t * (st.id === 'ark' ? 25 : 55) + i * 1.3)); f.scale.set(od ? 1.4 : 1, od ? 1.4 : 1, k); (f.material as THREE.MeshBasicMaterial).color.set(fc); });
+    // animated flame sprite sheets at the nozzles, sized by thrust
+    m.sprites.forEach((sp, i) => { const sh = sp.userData.sheet as { setFrame: (f: number) => void }; sh.setFrame(t * 18 + i * 3); const b = sp.userData.base * (0.5 + thrust * 0.45);
+      sp.scale.set(b, b * 1.4, 1); (sp.material as THREE.SpriteMaterial).color.set(fc); (sp.material as THREE.SpriteMaterial).opacity = Math.min(1, 0.3 + thrust * 0.4); });
     // energy shield: snaps open on activation, flickers as it expires
     const sh = m.shield.material as THREE.ShaderMaterial; const elapsed = st.specialDuration - r.specialT;
     let k = 0; if (r.shielded) { k = Math.min(1, elapsed * 4) * (r.specialT < 0.8 ? (Math.sin(t * 40) > 0 ? 1 : 0.3) : 1); }
@@ -282,7 +299,7 @@ class Game {
         const o = offs[j % 2]; const pp = new THREE.Vector3(o[0], 0.1, o[1] + 0.5).applyMatrix4(m.root.matrix).add(this.v2.set((Math.random() - .5), (Math.random() - .5), (Math.random() - .5)).multiplyScalar(st.id === 'ark' ? 1.5 : 0.4));
         const vel = back.clone().multiplyScalar(st.id === 'ark' ? 6 : 18).add(this.v2.set(Math.random() - .5, Math.random() - .5, Math.random() - .5).multiplyScalar(st.id === 'ark' ? 4 : 1.5));
         if (st.id === 'ark') this.smoke.emit(pp, vel, col.clone().multiplyScalar(0.35), 0.9 + Math.random() * 0.5);
-        else this.particles.emit(pp, vel, col.clone().multiplyScalar(0.8), od ? 0.9 : 0.4);
+        else this.exhaust.emit(pp, vel, col.clone().multiplyScalar(0.8), od ? 0.9 : 0.4);
       }
     }
   }
@@ -392,7 +409,7 @@ class Game {
       this.world.forest.update(t, this.camera.position, dt);
       if (this.state !== 'paused') {
         this.placeShip(this.player, this.models[this.player.stats.id], t, dt); this.placeShip(this.rival, this.models[this.rival.stats.id], t, dt);
-        this.particles.update(dt); this.smoke.update(dt); this.waves.update(dt);
+        this.particles.update(dt); this.smoke.update(dt); this.exhaust.update(dt); this.waves.update(dt); this.bursts.update(dt);
       }
       this.updateCamera(dt, t);
       const p = this.player;

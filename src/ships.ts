@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { panelTexture } from './textures';
+import { pbr, tex, glass as glassMat, spriteSheet } from './texlib';
 
 export type ShipId = 'ark' | 'nomade';
 export interface ShipStats {
@@ -41,28 +41,23 @@ export const SHIPS: Record<ShipId, ShipStats> = {
 
 const ORANGE = new THREE.Color('#ff7a1f');
 
-/** RADIATION RACE PBR Texture Library v1 (public/assets/textures). Cached so preview + race ships share GPU textures. */
-const texLoader = new THREE.TextureLoader(); const texCache = new Map<string, THREE.Texture>();
-function libTex(set: string, map: string, repeat: [number, number], srgb = false) {
-  const key = `${set}/${map}/${repeat.join('x')}`; let t = texCache.get(key);
-  if (!t) {
-    t = texLoader.load(`./assets/textures/${set}/${map}.png`); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(...repeat); t.anisotropy = 8;
-    if (srgb) t.colorSpace = THREE.SRGBColorSpace; texCache.set(key, t);
-  }
-  return t;
-}
-/** Full PBR material from a library set: Albedo, Normal, Roughness, Metallic, AO. */
-function pbr(set: string, repeat: [number, number], extra: THREE.MeshStandardMaterialParameters = {}) {
-  return new THREE.MeshStandardMaterial({
-    map: libTex(set, 'Albedo', repeat, true), normalMap: libTex(set, 'Normal', repeat), roughnessMap: libTex(set, 'Roughness', repeat),
-    metalnessMap: libTex(set, 'Metallic', repeat), aoMap: libTex(set, 'AO', repeat), metalness: 1, roughness: 1, aoMapIntensity: 0.8, ...extra,
-  });
-}
+/** Glass transmission is costly (extra scene pass); main sets this from the graphics quality. */
+export const shipOptions = { transmission: true };
 
-function engineMat() { return new THREE.MeshStandardMaterial({ color: '#2a1408', emissive: ORANGE, emissiveIntensity: 3.2, roughness: 0.4 }); }
+/** Engine cores: 18 Emissive Engine Orange (emissive map) — shared by all nozzles of both ships. */
+let engineShared: THREE.MeshStandardMaterial | null = null;
+function engineMat() {
+  return (engineShared ||= pbr('18_Emissive_Engine_Orange', [1, 1], { emissiveMapOn: true, emissive: ORANGE, emissiveIntensity: 3.2, metalness: 0.3 }));
+}
+/** Animated 24_Engine_Flame_Sprites billboard at a nozzle (frames stepped by the game loop). */
+function flameSprite(size: number) {
+  const sheet = spriteSheet('24_Engine_Flame_Sprites');
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: sheet.tex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, color: '#ffd0a0' }));
+  sp.scale.set(size, size * 1.4, 1); sp.userData.sheet = sheet; sp.userData.base = size; return sp;
+}
 
 /** Registers flame/glow meshes so the game can scale them with thrust. */
-export interface ShipModel { root: THREE.Group; flames: THREE.Mesh[]; shield: THREE.Mesh; }
+export interface ShipModel { root: THREE.Group; flames: THREE.Mesh[]; shield: THREE.Mesh; sprites: THREE.Sprite[]; }
 
 function flame(len: number, rad: number) {
   const g = new THREE.ConeGeometry(rad, len, 12, 1, true); g.translate(0, -len / 2, 0); g.rotateX(-Math.PI / 2); // points +Z (backwards)
@@ -73,12 +68,13 @@ function flame(len: number, rad: number) {
 function shieldMesh(r: number, color: string) {
   const m = new THREE.ShaderMaterial({
     transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
-    uniforms: { c: { value: new THREE.Color(color) }, k: { value: 0 }, t: { value: 0 } },
-    vertexShader: 'varying vec3 n; varying vec3 v; varying vec3 p; void main(){ vec4 mv = modelViewMatrix*vec4(position,1.); n = normalize(normalMatrix*normal); v = normalize(-mv.xyz); p = position; gl_Position = projectionMatrix*mv; }',
-    fragmentShader: `uniform vec3 c; uniform float k; uniform float t; varying vec3 n; varying vec3 v; varying vec3 p;
+    uniforms: { c: { value: new THREE.Color(color) }, k: { value: 0 }, t: { value: 0 }, pat: { value: tex('19_Emissive_Shield_Cyan', 'Emissive', [6, 3]) } },
+    vertexShader: 'varying vec3 n; varying vec3 v; varying vec3 p; varying vec2 vUv; void main(){ vUv = uv * vec2(6.0, 3.0); vec4 mv = modelViewMatrix*vec4(position,1.); n = normalize(normalMatrix*normal); v = normalize(-mv.xyz); p = position; gl_Position = projectionMatrix*mv; }',
+    fragmentShader: `uniform vec3 c; uniform float k; uniform float t; uniform sampler2D pat; varying vec3 n; varying vec3 v; varying vec3 p; varying vec2 vUv;
       void main(){ float f = pow(1.0 - abs(dot(n, v)), 2.2);
         float hex = step(0.92, fract(p.x*1.6 + sin(p.z*1.6)*0.3)) + step(0.92, fract(p.z*1.6 + t*0.5));
         float band = smoothstep(0.15, 0.0, abs(fract(p.y*0.6 - t*1.2) - 0.5));
+        vec3 strip = texture2D(pat, vUv + vec2(t*0.05, 0.0)).rgb; hex += dot(strip, vec3(0.33)) * 1.5;
         gl_FragColor = vec4(c * (f*1.6 + hex*0.25 + band*0.3), (f + hex*0.15 + band*0.1) * k); }`,
   });
   const s = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 4), m); s.scale.set(1, 0.55, 1); return s;
@@ -93,19 +89,18 @@ export function buildArk(): ShipModel {
   const hull = pbr('01_Ark_Hull_Plates', [10, 3], { normalScale: new THREE.Vector2(0.8, 0.8) });
   const dark = pbr('03_Technical_Panels', [14, 1]);
   const steel = pbr('02_Worn_Metal', [2, 2]);
+  const sprites: THREE.Sprite[] = [];
   const glow = engineMat();
   const lathe = (pts: [number, number][], mat: THREE.Material, seg = 64) => { const m = new THREE.Mesh(new THREE.LatheGeometry(pts.map(([x, y]) => new THREE.Vector2(x, y)), seg), mat); root.add(m); return m; };
   // lower hull (bowl) and infrastructure ring
   lathe([[0.01, -1.05], [1.4, -1.0], [2.8, -0.8], [3.7, -0.45], [4.05, -0.15], [4.1, 0.0]], hull);
   lathe([[4.1, 0.0], [4.15, 0.12], [3.95, 0.18]], dark);
   // biosphere band: glass wall between lower and upper hull
-  // 04 glass dome: lattice albedo + opacity + emissive glints
-  const glass = new THREE.MeshStandardMaterial({ map: libTex('04_Glass_Dome', 'Albedo', [12, 1], true), alphaMap: libTex('04_Glass_Dome', 'Opacity', [12, 1]), normalMap: libTex('04_Glass_Dome', 'Normal', [12, 1]),
-    roughnessMap: libTex('04_Glass_Dome', 'Roughness', [12, 1]), emissiveMap: libTex('04_Glass_Dome', 'Emissive', [12, 1], true), emissive: '#7fd0ff', emissiveIntensity: 0.25,
-    transparent: true, opacity: 0.55, roughness: 1, metalness: 0.1, side: THREE.DoubleSide, depthWrite: false });
+  // 07 Ark Glass Dome: physical glass with transmission
+  const glass = glassMat('07_Ark_Glass_Dome', [12, 1], shipOptions.transmission, { color: '#cfefff' });
   lathe([[3.95, 0.18], [4.02, 0.5], [3.9, 0.85], [3.6, 1.0]], glass);
   // interior: forest floor ring, lake, tiny trees, waterfalls, central core column
-  const floor = new THREE.Mesh(new THREE.RingGeometry(1.0, 3.9, 64), new THREE.MeshStandardMaterial({ color: '#2f5a26', roughness: 1 })); floor.rotation.x = -Math.PI / 2; floor.position.y = 0.2; root.add(floor);
+  const floor = new THREE.Mesh(new THREE.RingGeometry(1.0, 3.9, 64), pbr('09_Biosphere_Floor', [3, 3], { metalness: 0 })); // 09 Biosphere Floor floor.rotation.x = -Math.PI / 2; floor.position.y = 0.2; root.add(floor);
   const lake = new THREE.Mesh(new THREE.RingGeometry(1.6, 2.3, 48, 1, 0.6, 2.2), new THREE.MeshStandardMaterial({ color: '#2b8fc4', emissive: '#0d3a55', roughness: 0.1, metalness: 0.3 })); lake.rotation.x = -Math.PI / 2; lake.position.y = 0.22; root.add(lake);
   const treeG = new THREE.ConeGeometry(0.16, 0.45, 5); treeG.translate(0, 0.42, 0);
   const trees = new THREE.InstancedMesh(treeG, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9, flatShading: true }), 70);
@@ -136,7 +131,7 @@ export function buildArk(): ShipModel {
   for (const [r, y, n] of rings) for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2; lq.setFromAxisAngle(new THREE.Vector3(0, 1, 0), a + Math.PI / 2); lm.compose(new THREE.Vector3(Math.sin(a) * r, y, Math.cos(a) * r), lq, new THREE.Vector3(1, 1, 1)); lights.setMatrixAt(li++, lm); }
   root.add(lights);
   // 05 emissive light strips: window bands wrapping the lower hull and the systems ring
-  const stripMat = new THREE.MeshStandardMaterial({ map: libTex('05_Emissive_Light_Strips', 'Albedo', [16, 1], true), emissiveMap: libTex('05_Emissive_Light_Strips', 'Emissive', [16, 1], true), emissive: '#ffffff', emissiveIntensity: 2.2, roughness: 0.6, metalness: 0.3 });
+  const stripMat = pbr('18_Emissive_Engine_Orange', [16, 1], { emissiveMapOn: true, emissiveIntensity: 2.2 }); // orange light-strip pattern
   const band = (r0: number, r1: number, y0: number, y1: number) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(r1, r0, y1 - y0, 96, 1, true), stripMat); m.position.y = (y0 + y1) / 2; root.add(m); };
   band(3.86, 3.98, -0.38, -0.22); band(3.62, 3.78, -0.62, -0.48);
   // docking ring on the port side (blueprint detail)
@@ -150,18 +145,20 @@ export function buildArk(): ShipModel {
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.06, 6, 20), glow); ring.position.set(x, -0.15, z + 0.2); root.add(ring);
     const c = new THREE.Mesh(new THREE.CircleGeometry(0.4, 16), glow); c.position.set(x, -0.15, z + 0.3); root.add(c);
     const f = flame(3.2, 0.36); f.position.set(x, -0.15, z + 0.4); root.add(f); flames.push(f);
+    const sp = flameSprite(1.1); sp.position.set(x, -0.15, z + 0.9); root.add(sp); sprites.push(sp);
   });
   const nav = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 8), new THREE.MeshBasicMaterial({ color: '#7ff' })); nav.position.set(0, 0.06, -4.2); root.add(nav);
   root.scale.setScalar(0.98);
   const shield = shieldMesh(5.6, '#5fd0ff'); shield.position.y = 0.4; root.add(shield);
-  return { root, flames, shield };
+  return { root, flames, shield, sprites };
 }
 
 export function buildNomade(): ShipModel {
   const root = new THREE.Group(); const flames: THREE.Mesh[] = [];
-  const plate = new THREE.MeshStandardMaterial({ color: '#6d7d94', map: panelTexture('#6a7a90', 21, 6), metalness: 0.8, roughness: 0.38 });
-  const dark = new THREE.MeshStandardMaterial({ color: '#262c36', metalness: 0.9, roughness: 0.55 });
-  const steel = new THREE.MeshStandardMaterial({ color: '#b0b8c4', metalness: 1, roughness: 0.22 });
+  const plate = pbr('04_Nomade_Hull', [2, 2]);                 // hull plating
+  const dark = pbr('05_Nomade_Ceramic_Composite', [2, 2]);     // fins, tail, starboard pod
+  const steel = pbr('06_Engine_Nacelle_Metal', [1, 2]);        // nacelles, struts, bands, antenna
+  const sprites: THREE.Sprite[] = [];
   const copper = new THREE.MeshStandardMaterial({ color: '#b5662f', metalness: 1, roughness: 0.35 });
   const glow = engineMat();
   // spine: hexagonal core module
@@ -170,7 +167,7 @@ export function buildNomade(): ShipModel {
   // cockpit module: tapered front with glass band
   const noseG = new THREE.CylinderGeometry(0.18, 0.55, 1.3, 6); noseG.rotateX(-Math.PI / 2);
   const nose = new THREE.Mesh(noseG, plate); nose.position.z = -2.1; root.add(nose);
-  const glass = new THREE.Mesh(new THREE.SphereGeometry(0.42, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#081520', metalness: 0.3, roughness: 0.05, emissive: '#2a8cb0', emissiveIntensity: 0.5 }));
+  const glass = new THREE.Mesh(new THREE.SphereGeometry(0.42, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), glassMat('08_Nomade_Cockpit_Glass', [1, 1], shipOptions.transmission, { emissiveIntensity: 0.5, depthWrite: true }));
   glass.scale.set(1, 0.6, 1.6); glass.position.set(0, 0.42, -1.3); root.add(glass);
   // side cargo/fuel pods (modular, offset asymmetrically)
   const podG = new THREE.CapsuleGeometry(0.34, 1.4, 4, 12); podG.rotateX(Math.PI / 2);
@@ -198,9 +195,10 @@ export function buildNomade(): ShipModel {
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.05, 6, 20), copper); ring.position.set(x, 0.15, 1.3); root.add(ring);
     const core = new THREE.Mesh(new THREE.CircleGeometry(0.3, 14), glow); core.position.set(x, 0.15, 2.36); root.add(core);
     const f = flame(2.4, 0.28); f.position.set(x, 0.15, 2.4); root.add(f); flames.push(f);
+    const sp = flameSprite(0.8); sp.position.set(x, 0.15, 2.8); root.add(sp); sprites.push(sp);
   });
   const shield = shieldMesh(3.2, '#6fe8ff'); root.add(shield);
-  return { root, flames, shield };
+  return { root, flames, shield, sprites };
 }
 
 /** Optional external GLB; procedural model is used if the file is missing or fails. */
@@ -215,7 +213,7 @@ export async function loadShip(id: ShipId): Promise<ShipModel> {
     const target = id === 'ark' ? 8.5 : 5; const k = target / Math.max(size.x, size.z);
     model.scale.setScalar(k); model.position.sub(box.getCenter(new THREE.Vector3()).multiplyScalar(k));
     const root = new THREE.Group(); root.add(model);
-    proc.flames.forEach((f) => root.add(f)); root.add(proc.shield);
-    return { root, flames: proc.flames, shield: proc.shield };
+    proc.flames.forEach((f) => root.add(f)); proc.sprites.forEach((f) => root.add(f)); root.add(proc.shield);
+    return { root, flames: proc.flames, shield: proc.shield, sprites: proc.sprites };
   } catch { return proc; }
 }

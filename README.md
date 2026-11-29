@@ -28,6 +28,22 @@ QA (needs Playwright): `npm run preview`, then `node tests/race-sim.cjs` (full a
 Six procedural species per `docs/refs/tree-collection-blueprint.png`, built in `src/trees.ts` from modular parts (trunk/roots, branches, foliage clusters with alpha leaf cards, vines, wisteria drapes, palm fronds, glowing Lumina caps) plus a ground set (shrubs, ferns, flowers, rocks, mushrooms).
 Instanced per variant/LOD with 3 shared materials (bark, leaf, glow), vertex-shader wind, distance LOD (hero ≤120 m, distant ≤900 m, ground plants ≤160 m). GLB exports of each species (LOD0+LOD1) are in `public/assets/trees/` (`node tests/export-trees.cjs`).
 
-## PBR texture library
+## Texture library
 
-`public/assets/textures/` holds the RADIATION RACE PBR Texture Library v1 (1024² Albedo/Normal/Roughness/Metallic/AO, plus Opacity/Emissive where relevant). THE ARK uses sets 01 (hull), 02 (worn metal), 03 (technical panels), 04 (glass band) and 05 (emissive light strips). Sets 06–08 (ground, bark, foliage) are included but not wired in yet.
+`public/assets/textures/` = RADIATION RACE Complete Texture Library v1 (README.txt + manifest.json inside). Loaded through `src/texlib.ts` (one cache, lazy, shared GPU textures, released on season swaps).
+
+| Set | Used on |
+|---|---|
+| 01 Ark Hull Plates · 02 Worn Metal · 03 Technical Panels | Ark hull / nozzles + dock / rims + ribs; 02 also orbital debris + corridor trusses; 03 also pylons, pistons, crates |
+| 04 Nomade Hull · 05 Ceramic Composite · 06 Nacelle Metal | Nomade plating / fins, tail, pod / nacelles, struts, bands |
+| 07 Ark Glass Dome · 08 Nomade Cockpit Glass | Glass (physical transmission on the select screen at High quality; opacity-mapped in races) |
+| 09 Biosphere Floor | Ark interior floor, Biosphere Passage floor |
+| 10 Corridor Walls · 11 Floor Grating · 20 Hazard Stripes | Industrial tunnel / floor / pillars, sweepers, choke collars |
+| 12 Asteroid Rock · 15 Rock Surface · 14 Moss Ground | Asteroids & formations / biosphere rocks / hills |
+| 13 Tree Bark · 17 Leaves (6 atlases × 4 seasons) | All trunks/branches; Broadleaf→Canopy, Wisteria→Blossom, Maple→Crimson, Lumina→Lumina, Monstera→shrubs, Fern→ferns. Season in Settings |
+| 16 Water Surface · 23 Water Foam | River (scrolling) + foam layer, waterfalls |
+| 18 Engine Orange · 19 Shield Cyan | Engine cores + Ark light bands / Energy Shield pattern |
+| 21 Planet Surface · 22 Space Backdrop | Planet (Night_Lights emissive, Clouds shell) / sky dome |
+| 24–27 sprite sheets · 28 icons | Animated engine flames, exhaust, sparks, shield bursts / ship-select cards |
+
+QA: `node tests/textures.cjs` lists every texture request, 404s and unused library files.

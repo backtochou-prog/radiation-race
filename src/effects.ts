@@ -27,17 +27,22 @@ function dot() { const c = document.createElement('canvas'); c.width = c.height 
 /** Pooled additive particles for engine trails and impact sparks. */
 export class Particles {
   points: THREE.Points; private n: number; private pos: Float32Array; private col: Float32Array; private vel: Float32Array; private life: Float32Array; private head = 0;
-  constructor(scene: THREE.Scene, n = 1500, size = 0.35) {
+  /** sheet: optional 4×2 sprite sheet from the texture library, animated globally (frame advances with time). */
+  sheet: { tex: THREE.Texture; setFrame: (f: number) => void } | null = null; private ft = 0;
+  constructor(scene: THREE.Scene, n = 1500, size = 0.35, sheet: { tex: THREE.Texture; setFrame: (f: number) => void } | null = null, fps = 12) {
+    this.sheet = sheet; this.fps = fps;
     this.n = n; this.pos = new Float32Array(n * 3); this.col = new Float32Array(n * 3); this.vel = new Float32Array(n * 3); this.life = new Float32Array(n);
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(this.col, 3));
-    this.points = new THREE.Points(g, new THREE.PointsMaterial({ size, map: dot(), alphaTest: 0.01, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+    this.points = new THREE.Points(g, new THREE.PointsMaterial({ size, map: sheet ? sheet.tex : dot(), alphaTest: 0.01, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
     this.points.frustumCulled = false; scene.add(this.points);
   }
   emit(p: THREE.Vector3, v: THREE.Vector3, c: THREE.Color, life: number) {
     const i = this.head; this.head = (this.head + 1) % this.n;
     this.pos.set([p.x, p.y, p.z], i * 3); this.vel.set([v.x, v.y, v.z], i * 3); this.col.set([c.r, c.g, c.b], i * 3); this.life[i] = life;
   }
+  private fps = 12;
   update(dt: number) {
+    if (this.sheet) { this.ft += dt * this.fps; this.sheet.setFrame(this.ft); }
     for (let i = 0; i < this.n; i++) {
       if (this.life[i] <= 0) continue; this.life[i] -= dt; const f = this.life[i] <= 0 ? 0 : 1 - dt * 2.5;
       for (let k = 0; k < 3; k++) { this.pos[i * 3 + k] += this.vel[i * 3 + k] * dt; this.col[i * 3 + k] *= f; }
@@ -88,6 +93,25 @@ export class Shockwaves {
       e.t += dt; const f = Math.min(1, e.t / e.dur); const sc = e.size * (0.2 + f * (2 - f));
       e.m.matrix.copy(e.m.userData.base).multiply(new THREE.Matrix4().makeScale(sc, sc, sc * 3));
       (e.m.material as THREE.MeshBasicMaterial).opacity = (1 - f) * 0.9;
+    }
+  }
+}
+
+/** One-shot animated sprite-sheet bursts (e.g. 27 Shield Effect Sprites on Energy Shield activation). */
+export class SheetBursts {
+  private pool: { sp: THREE.Sprite; t: number; dur: number; size: number; setFrame: (f: number) => void }[] = [];
+  constructor(private scene: THREE.Scene, private make: () => { tex: THREE.Texture; setFrame: (f: number) => void }, n = 3) {
+    for (let i = 0; i < n; i++) { const sh = make(); const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: sh.tex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })); sp.visible = false; scene.add(sp); this.pool.push({ sp, t: 1, dur: 1, size: 1, setFrame: sh.setFrame }); }
+  }
+  spawn(pos: THREE.Vector3, size: number, dur = 0.7, color = '#ffffff') {
+    const e = this.pool.find((p) => p.t >= p.dur) || this.pool[0];
+    e.t = 0; e.dur = dur; e.size = size; e.sp.position.copy(pos); e.sp.visible = true; (e.sp.material as THREE.SpriteMaterial).color.set(color);
+  }
+  update(dt: number) {
+    for (const e of this.pool) {
+      if (e.t >= e.dur) { e.sp.visible = false; continue; }
+      e.t += dt; const f = Math.min(1, e.t / e.dur); e.setFrame(f * 7.99);
+      const k = e.size * (0.6 + f * 0.9); e.sp.scale.set(k, k, 1); (e.sp.material as THREE.SpriteMaterial).opacity = 1 - f * f;
     }
   }
 }

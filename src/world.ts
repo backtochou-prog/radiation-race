@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { Track, PLANET_RADIUS, SECTION_BOUNDS, rng, Obstacle, CHOKES } from './track';
-import { Forest, bioGround, groundTexture } from './trees';
-import { planetTextures, stripeTexture, glowSprite, panelTexture, chevronTexture, windowTexture } from './textures';
+import { Forest, bioGround } from './trees';
+import { pbr, tex } from './texlib';
+import { stripeTexture, glowSprite, chevronTexture, windowTexture } from './textures';
 
 /** Builds a partial tube (arc from a0..a1 radians, 0 = right, PI/2 = up) along the track. */
 function tube(track: Track, s0: number, s1: number, ru: number, rv: number, segs: number, radial: number, a0 = 0, a1 = Math.PI * 2, vOff = 0) {
@@ -47,6 +48,11 @@ export class World {
   group = new THREE.Group();
   obstacleMeshes = new Map<number, { mesh: THREE.InstancedMesh; i: number; m: THREE.Matrix4 }>();
   private animated: ((t: number) => void)[] = [];
+  /** shared library materials (one GPU material each, reused across meshes) */
+  private asteroidMat = pbr('12_Asteroid_Rock', [2, 2], { metalness: 0, flatShading: true });
+  private wornMetal = pbr('02_Worn_Metal', [1, 1]);
+  private techPanels = pbr('03_Technical_Panels', [2, 2]);
+  private hazard = pbr('20_Industrial_Hazard_Stripes', [1, 2], { emissiveMapOn: true, emissiveIntensity: 0.6 });
   private gateMats: THREE.MeshStandardMaterial[] = [];
   hemi!: THREE.HemisphereLight; forest!: Forest;
   private cpArches: { mesh: THREE.Mesh; mat: THREE.MeshStandardMaterial; base: THREE.Vector3; t: number }[] = [];
@@ -102,7 +108,12 @@ export class World {
     }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3));
     const stars = new THREE.Points(g, new THREE.PointsMaterial({ size: 2.2, sizeAttenuation: false, vertexColors: true, fog: false }));
-    this.group.add(stars);
+    // 22 Space Backdrop: albedo dome + additive emissive layer behind the star points
+    const skyG = new THREE.SphereGeometry(4600, 48, 24);
+    const sky = new THREE.Mesh(skyG, new THREE.MeshBasicMaterial({ map: tex('22_Space_Backdrop', 'Albedo', [6, 3]), side: THREE.BackSide, fog: false, depthWrite: false }));
+    const skyGlow = new THREE.Mesh(skyG, new THREE.MeshBasicMaterial({ map: tex('22_Space_Backdrop', 'Emissive', [6, 3]), side: THREE.BackSide, fog: false, depthWrite: false, transparent: true, blending: THREE.AdditiveBlending }));
+    sky.renderOrder = skyGlow.renderOrder = -10; sky.frustumCulled = skyGlow.frustumCulled = false;
+    this.group.add(sky, skyGlow, stars);
     // distant star + lighting
     const sunDir = new THREE.Vector3(-0.6, 0.35, -0.7).normalize();
     const sun = new THREE.DirectionalLight('#ffe2c0', 3.2); sun.position.copy(sunDir.clone().multiplyScalar(1000)); this.group.add(sun);
@@ -117,9 +128,11 @@ export class World {
   }
 
   private planet() {
-    const { map, emissive } = planetTextures();
-    const m = new THREE.Mesh(new THREE.SphereGeometry(PLANET_RADIUS, 96, 64), new THREE.MeshStandardMaterial({ map, emissiveMap: emissive, emissive: '#ffffff', emissiveIntensity: 0.9, roughness: 0.9, metalness: 0 }));
-    this.group.add(m); this.animated.push((t) => { m.rotation.y = t * 0.004; });
+    // 21 Planet Surface: albedo/normal/roughness, Night_Lights as emissive, Clouds as a separate rotating shell
+    const P = (m: string) => tex('21_Planet_Surface', m, [2, 1]);
+    const m = new THREE.Mesh(new THREE.SphereGeometry(PLANET_RADIUS, 96, 64), new THREE.MeshStandardMaterial({ map: P('Albedo'), normalMap: P('Normal'), roughnessMap: P('Roughness'), roughness: 1, metalness: 0, emissiveMap: P('Night_Lights'), emissive: '#ffffff', emissiveIntensity: 1.2 }));
+    const clouds = new THREE.Mesh(new THREE.SphereGeometry(PLANET_RADIUS * 1.015, 72, 48), new THREE.MeshStandardMaterial({ color: '#ffffff', alphaMap: P('Clouds'), transparent: true, opacity: 0.55, depthWrite: false, roughness: 1, metalness: 0 }));
+    this.group.add(m, clouds); this.animated.push((t) => { m.rotation.y = t * 0.004; clouds.rotation.y = t * 0.007; });
     const atmo = new THREE.Mesh(new THREE.SphereGeometry(PLANET_RADIUS * 1.06, 64, 48), new THREE.ShaderMaterial({
       transparent: true, blending: THREE.AdditiveBlending, side: THREE.BackSide, depthWrite: false,
       uniforms: { c: { value: new THREE.Color('#3effa8') } },
@@ -146,7 +159,7 @@ export class World {
     });
     this.animated.push((t) => this.gateMats.forEach((m, i) => (m.emissiveIntensity = 1.6 + Math.sin(t * 3 + i) * 0.9)));
     // decorative asteroid field around ring
-    const n = 700; const rock = new THREE.MeshStandardMaterial({ color: '#6e6258', roughness: 0.95, flatShading: true, map: panelTexture('#5f554b', 77, 3) });
+    const n = 700; const rock = this.asteroidMat;
     const im = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), rock, n); const m = new THREE.Matrix4(); const q = new THREE.Quaternion(); const e = new THREE.Euler();
     for (let i = 0; i < n; i++) {
       const s = R() * L * SECTION_BOUNDS[0]; const side = R() < 0.5 ? -1 : 1; const u = side * (30 + R() * 160); const v = (R() - 0.5) * 120;
@@ -155,7 +168,7 @@ export class World {
     }
     this.group.add(im);
     // orbital station pylons
-    const pyl = new THREE.MeshStandardMaterial({ color: '#4d5868', metalness: 0.9, roughness: 0.35, map: panelTexture('#4a5464', 8, 4) });
+    const pyl = this.techPanels;
     for (let s = 300; s < L * SECTION_BOUNDS[0]; s += 260) {
       const side = (s / 260) % 2 < 1 ? -1 : 1;
       const tower = new THREE.Mesh(new THREE.CylinderGeometry(3, 4, 60, 8), pyl); tower.applyMatrix4(T.matrix(s, side * 46, -10)); this.group.add(tower);
@@ -165,12 +178,11 @@ export class World {
 
   private industrial() {
     const T = this.track; const L = T.length; const s0 = L * 0.355, s1 = L * 0.645;
-    const metal = new THREE.MeshStandardMaterial({ color: '#56606e', map: panelTexture('#4c5562', 13, 8), metalness: 0.85, roughness: 0.5, side: THREE.BackSide });
-    metal.map!.repeat.set(4, 1);
+    const metal = pbr('10_Industrial_Corridor_Walls', [6, 1], { side: THREE.BackSide }); // 10 corridor walls
     const g = tube(T, s0, s1, 14.5, 10, 600, 8, 0, Math.PI * 2, 2);
     this.group.add(new THREE.Mesh(g, metal));
     // outer hull visible from orbit
-    const hull = new THREE.Mesh(tube(T, s0, s1, 16, 11.5, 300, 8, 0, Math.PI * 2, 2), new THREE.MeshStandardMaterial({ color: '#3a414d', metalness: 0.9, roughness: 0.45, map: panelTexture('#3a414d', 14, 6) }));
+    const hull = new THREE.Mesh(tube(T, s0, s1, 16, 11.5, 300, 8, 0, Math.PI * 2, 2), pbr('10_Industrial_Corridor_Walls', [6, 1], { color: '#9aa3ad' }));
     this.group.add(hull);
     // ribs + hazard lights
     const ribG = new THREE.TorusGeometry(1, 0.06, 4, 8); ribG.rotateZ(Math.PI / 8);
@@ -183,7 +195,7 @@ export class World {
       lights.setMatrixAt(i * 2, T.matrix(s + 7, -13.2, -4.5)); lights.setMatrixAt(i * 2 + 1, T.matrix(s + 7, 13.2, -4.5));
     }
     this.group.add(ribs, lights);
-    const floor = new THREE.Mesh(ribbon(T, s0, s1, -12, 12, -6.3, 600, 6), new THREE.MeshStandardMaterial({ map: stripeTexture('#20252d', '#ffb347', 6), metalness: 0.6, roughness: 0.6, side: THREE.DoubleSide }));
+    const floor = new THREE.Mesh(ribbon(T, s0, s1, -12, 12, -6.3, 600, 6), pbr('11_Industrial_Floor_Grating', [3, 1], { side: THREE.DoubleSide }));
     this.group.add(floor);
     // overhead conduits
     const copper = new THREE.MeshStandardMaterial({ color: '#b5662f', metalness: 1, roughness: 0.35 });
@@ -209,16 +221,21 @@ export class World {
     const lg = new THREE.BufferGeometry().setFromPoints(ribs.flatMap((p) => p.slice(1).flatMap((x, i) => [p[i], x])));
     this.group.add(new THREE.LineSegments(lg, ribMat));
     // ground
-    const gtex = groundTexture(); gtex.repeat.set(10, 1); const ground = new THREE.Mesh(ribbon(T, s0, s1, -40, 40, -6, 500, 8), new THREE.MeshStandardMaterial({ color: '#c8d8b8', roughness: 1, side: THREE.DoubleSide, map: gtex }));
+    const ground = new THREE.Mesh(ribbon(T, s0, s1, -40, 40, -6, 500, 8), pbr('09_Biosphere_Floor', [10, 1], { side: THREE.DoubleSide, metalness: 0 })); // 09 Biosphere Floor
     this.group.add(ground);
     // river winding beside the track
     const riverU = (s: number) => -24 + Math.sin(s * 0.012) * 8;
-    const waterTex = stripeTexture('#1d6f8c', '#bff6ff', 12); waterTex.repeat.set(1, 3);
-    const river = new THREE.Mesh(ribbon(T, s0, s1, (s) => riverU(s) - 5, (s) => riverU(s) + 5, -5.85, 500, 10), new THREE.MeshStandardMaterial({ map: waterTex, color: '#7fdfff', emissive: '#0a3a4a', metalness: 0.3, roughness: 0.1, transparent: true, opacity: 0.9, side: THREE.DoubleSide }));
-    this.group.add(river); this.animated.push((t) => { waterTex.offset.y = -t * 0.6; });
+    // 16 Water Surface (scrolling albedo + normal) with 23 Water Foam riding on top
+    const waterMat = pbr('16_Water_Surface', [1, 3], { ao: false, transparent: true, opacity: 0.92, side: THREE.DoubleSide, metalness: 0.2, emissive: '#06222c' });
+    const river = new THREE.Mesh(ribbon(T, s0, s1, (s) => riverU(s) - 5, (s) => riverU(s) + 5, -5.85, 500, 10), waterMat);
+    const foamMat = new THREE.MeshStandardMaterial({ color: '#ffffff', alphaMap: tex('23_Water_Foam', 'Foam', [1, 4]), normalMap: tex('23_Water_Foam', 'Normal', [1, 4]), roughnessMap: tex('23_Water_Foam', 'Roughness', [1, 4]), transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide });
+    const foam = new THREE.Mesh(river.geometry, foamMat); foam.position.y = 0.02;
+    this.group.add(river, foam);
+    this.animated.push((t) => { for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap'] as const) { const tx = waterMat[k]; if (tx) tx.offset.y = -t * 0.25; } for (const k of ['alphaMap', 'normalMap', 'roughnessMap'] as const) { const tx = foamMat[k]; if (tx) tx.offset.y = -t * 0.4; } });
     // waterfalls from the habitat wall
-    const fallTex = stripeTexture('#5fcfe8', '#ffffff', 20, true); fallTex.repeat.set(2, 1);
-    const fallMat = new THREE.MeshBasicMaterial({ map: fallTex, transparent: true, opacity: 0.7, side: THREE.DoubleSide, depthWrite: false });
+    // waterfalls: 23 Water Foam as the falling-water mask
+    const fallTex = tex('23_Water_Foam', 'Foam', [1, 2]);
+    const fallMat = new THREE.MeshBasicMaterial({ color: '#cfefff', alphaMap: fallTex, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false });
     this.animated.push((t) => { fallTex.offset.y = t * 1.5; });
     for (let k = 0; k < 4; k++) {
       const s = s0 + (s1 - s0) * (0.15 + k * 0.22);
@@ -265,11 +282,11 @@ export class World {
       asteroid: new THREE.IcosahedronGeometry(1, 1), pillar: new THREE.CylinderGeometry(1, 1, 13, 8), crate: new THREE.BoxGeometry(1.6, 1.6, 1.6), rock: new THREE.DodecahedronGeometry(1, 0), sweeper: (() => { const g = new THREE.CylinderGeometry(0.7, 0.7, 13, 6); const b = new THREE.BoxGeometry(2.6, 1.2, 0.5); const pos: THREE.BufferGeometry[] = [g]; for (let k = -2; k <= 2; k++) { const bb = b.clone(); bb.rotateY(k * 1.1); bb.translate(0, k * 2.4, 0); pos.push(bb); } return mergeGeoms(pos); })(),
     };
     const mat: Record<string, THREE.Material> = {
-      asteroid: new THREE.MeshStandardMaterial({ color: '#7d6c5e', roughness: 0.95, flatShading: true, emissive: '#2a1004', map: panelTexture('#6d5e52', 31, 3) }),
-      pillar: new THREE.MeshStandardMaterial({ color: '#6d7480', metalness: 0.9, roughness: 0.35, map: stripeTexture('#5a606a', '#ffb000', 5) }),
-      crate: new THREE.MeshStandardMaterial({ color: '#c47a2c', metalness: 0.6, roughness: 0.5, map: panelTexture('#b36e28', 5, 2) }),
-      rock: new THREE.MeshStandardMaterial({ color: '#5d6b58', roughness: 1, flatShading: true }),
-      sweeper: new THREE.MeshStandardMaterial({ color: '#30343b', metalness: 0.9, roughness: 0.3, emissive: '#ff3a10', emissiveIntensity: 0.6, map: stripeTexture('#2a2e35', '#ffb000', 8) }),
+      asteroid: this.asteroidMat,
+      pillar: this.hazard,
+      crate: this.techPanels,
+      rock: pbr('15_Rock_Surface', [1, 1], { metalness: 0, flatShading: true }),
+      sweeper: this.hazard,
     };
     const R = rng(5);
     for (const k of kinds) {
@@ -291,7 +308,7 @@ export class World {
   private orbitalExtras(quality: string) {
     const T = this.track; const L = T.length; const R = rng(2024); const end = L * SECTION_BOUNDS[0];
     // asteroid formations: a big parent rock with satellites, some with glowing radioactive veins
-    const veins = new THREE.MeshStandardMaterial({ color: '#4d4540', roughness: 0.9, flatShading: true, map: panelTexture('#4f4640', 61, 4) });
+    const veins = this.asteroidMat;
     const nC = 26, per = 14; const im = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 1), veins, nC * (per + 1));
     const crystals = new THREE.InstancedMesh(new THREE.OctahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: '#0d2a1d', emissive: '#2fd486', emissiveIntensity: 0.9, roughness: 0.2, metalness: 0.4 }), nC * 5);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(); let k = 0, c = 0;
@@ -310,7 +327,7 @@ export class World {
     this.group.add(im, crystals);
     // floating debris: hull plates and girders tumbling slowly (instances re-posed every frame)
     const nD = quality === 'high' ? 260 : 120;
-    const debris = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.12, 1.6), new THREE.MeshStandardMaterial({ color: '#7b8594', metalness: 0.9, roughness: 0.4, map: panelTexture('#6d7684', 44, 3) }), nD);
+    const debris = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.12, 1.6), this.wornMetal, nD);
     debris.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     const dd = Array.from({ length: nD }, () => ({ p: T.point(R() * end, (R() < 0.5 ? -1 : 1) * (26 + R() * 50), (R() - 0.5) * 40), ax: new THREE.Vector3(R() - 0.5, R() - 0.5, R() - 0.5).normalize(), w: 0.2 + R() * 1.2, s: 0.6 + R() * 2.5, drift: new THREE.Vector3(R() - 0.5, R() - 0.5, R() - 0.5).multiplyScalar(3) }));
     const dq = new THREE.Quaternion(), dm = new THREE.Matrix4(), dp = new THREE.Vector3(), ds = new THREE.Vector3();
@@ -338,8 +355,8 @@ export class World {
 
   private industrialExtras() {
     const T = this.track; const L = T.length; const s0 = L * 0.355, s1 = L * 0.645;
-    const steel = new THREE.MeshStandardMaterial({ color: '#7a8390', metalness: 1, roughness: 0.3 });
-    const dark = new THREE.MeshStandardMaterial({ color: '#2b3038', metalness: 0.9, roughness: 0.5, map: panelTexture('#2b3038', 71, 4) });
+    const steel = this.wornMetal;
+    const dark = this.techPanels;
     // cross-braced trusses along the walls
     const nT = Math.floor((s1 - s0) / 14); const truss = new THREE.InstancedMesh(new THREE.BoxGeometry(0.35, 0.35, 19), steel, nT * 4);
     const m = new THREE.Matrix4(), r = new THREE.Matrix4(); let k = 0;
@@ -383,7 +400,7 @@ export class World {
     const red = new THREE.PointLight('#ff2a10', 250, 70, 2); this.group.add(red);
     this.animated.push((t) => { const i = Math.floor(t / 3) % Math.max(1, nB); red.position.copy(T.point(s0 + 35 + i * 70, 0, 6)); red.intensity = Math.sin(t * 6) > 0 ? 300 : 40; });
     // choke collars: heavy blast-door frames that pinch the corridor
-    const collarMat = new THREE.MeshStandardMaterial({ color: '#3c424c', metalness: 0.95, roughness: 0.35, map: stripeTexture('#3c424c', '#ffb000', 6) });
+    const collarMat = this.hazard;
     for (const c of CHOKES) for (const off of [-12, 0, 12]) {
       const s = c * L + off; const W = T.halfWidth(s);
       const ring = new THREE.Mesh(new THREE.TorusGeometry(1, 0.12, 6, 8), collarMat); ring.applyMatrix4(T.matrix(s, 0, 2)); ring.rotateZ(Math.PI / 8); ring.scale.set(W + 2.5, 9, 5); this.group.add(ring);
@@ -396,7 +413,7 @@ export class World {
     const riverU = (s: number) => -24 + Math.sin(s * 0.012) * 8;
     // terraced hills outside the dome give the passage depth
     const hills = this.terrain(s0 - 60, s1 + 60, 130, bioGround);
-    this.group.add(new THREE.Mesh(hills, new THREE.MeshStandardMaterial({ color: '#6f8f5c', roughness: 1, flatShading: true, map: (() => { const t = groundTexture(); t.repeat.set(30, 30); return t; })() })));
+    this.group.add(new THREE.Mesh(hills, pbr('14_Moss_Ground', [30, 30], { metalness: 0 })));
     // illuminated habitats: glass domes with lit window bands, and tall transparent towers
     const glass = new THREE.MeshPhysicalMaterial({ color: '#bff4ff', transparent: true, opacity: 0.22, roughness: 0.05, metalness: 0.1, depthWrite: false, side: THREE.DoubleSide, emissive: '#1d5566', emissiveIntensity: 0.4 });
     const windows = new THREE.MeshStandardMaterial({ color: '#000', emissive: '#ffd59a', emissiveIntensity: 2.2, map: windowTexture(), emissiveMap: windowTexture(), transparent: true });

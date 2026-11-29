@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Track, rng } from './track';
+import { pbr, tex, release } from './texlib';
 
 /**
  * TREE COLLECTION — six procedural species following the Tree Collection blueprint:
@@ -11,44 +12,15 @@ import { Track, rng } from './track';
  */
 
 export type SpeciesId = 'canopy' | 'blossom' | 'palm' | 'conifer' | 'crimson' | 'lumina' | 'shrub' | 'fern' | 'flowers' | 'rock' | 'mushroom';
-type Mat = 'wood' | 'leaf' | 'glow';
+/** wood = 13 bark · stone = 15 rock · leaf = species leaf atlas (17_*) cards · glowCard = Lumina atlas cards
+ *  solid / solidS = untextured foliage volumes (S = follows the season tint) · glow = emissive Lumina caps & strands */
+type Mat = 'wood' | 'stone' | 'leaf' | 'glowCard' | 'solid' | 'solidS' | 'glow';
+export type Season = 'Spring' | 'Summer' | 'Autumn' | 'Winter';
+type Atlas = 'Broadleaf' | 'Wisteria' | 'Maple' | 'Monstera' | 'Fern' | 'Lumina';
 interface Built { parts: Partial<Record<Mat, THREE.BufferGeometry>>; height: number; radius: number; }
 
 // ---------------- shared materials & textures ----------------
 export const wind = { uTime: { value: 0 }, uStrength: { value: 1 } };
-
-function canvas(w: number, h: number) { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')!] as const; }
-
-/** Bark: vertical fissures, knots and moss flecks; tinted per species via vertex colour. */
-function barkTexture() {
-  const [c, g] = canvas(128, 256); const R = rng(808);
-  g.fillStyle = '#b8b0a6'; g.fillRect(0, 0, 128, 256);
-  for (let i = 0; i < 90; i++) { const x = R() * 128; g.strokeStyle = `rgba(40,28,20,${0.25 + R() * 0.45})`; g.lineWidth = 1 + R() * 3; g.beginPath(); g.moveTo(x, 0); for (let y = 0; y <= 256; y += 16) g.lineTo(x + Math.sin(y * 0.05 + i) * 4, y); g.stroke(); }
-  for (let i = 0; i < 260; i++) { g.fillStyle = `rgba(${R() < 0.3 ? '90,140,60' : '255,250,240'},${R() * 0.18})`; g.fillRect(R() * 128, R() * 256, 2 + R() * 4, 2 + R() * 6); }
-  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; return t;
-}
-/** Leaf atlas: left half = leaf sprays with alpha, right half = solid (for cores, vines, petals, fronds). */
-function leafTexture() {
-  const [c, g] = canvas(256, 128); const R = rng(91);
-  g.clearRect(0, 0, 256, 128);
-  const leaf = (x: number, y: number, s: number, a: number) => {
-    g.save(); g.translate(x, y); g.rotate(a); const l = 0.75 + R() * 0.25;
-    g.fillStyle = `rgb(${Math.round(235 * l)},${Math.round(245 * l)},${Math.round(225 * l)})`;
-    g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(s * 0.5, -s * 0.35, s, 0); g.quadraticCurveTo(s * 0.5, s * 0.35, 0, 0); g.fill();
-    g.strokeStyle = 'rgba(80,90,60,0.5)'; g.lineWidth = 1; g.beginPath(); g.moveTo(0, 0); g.lineTo(s, 0); g.stroke(); g.restore();
-  };
-  for (let i = 0; i < 70; i++) { const a = R() * Math.PI * 2; const r = R() * 44; leaf(64 + Math.cos(a) * r * 0.6, 64 + Math.sin(a) * r * 0.6, 14 + R() * 16, a + (R() - 0.5)); }
-  g.fillStyle = '#eef3e6'; g.fillRect(132, 4, 120, 120);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
-}
-/** Moss-and-soil ground texture for the biosphere floor. */
-export function groundTexture() {
-  const [c, g] = canvas(256, 256); const R = rng(55);
-  g.fillStyle = '#3a5a2e'; g.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 1600; i++) { const k = R(); g.fillStyle = k < 0.15 ? `rgba(70,52,34,${0.15 + R() * 0.25})` : k < 0.6 ? `rgba(${70 + R() * 40},${110 + R() * 50},${40 + R() * 30},0.25)` : `rgba(30,60,28,0.25)`; g.beginPath(); g.arc(R() * 256, R() * 256, 2 + R() * 9, 0, 7); g.fill(); }
-  for (let i = 0; i < 900; i++) { g.strokeStyle = `rgba(${120 + R() * 60},${160 + R() * 60},70,0.35)`; g.lineWidth = 1; const x = R() * 256, y = R() * 256; g.beginPath(); g.moveTo(x, y); g.lineTo(x + (R() - 0.5) * 3, y - 3 - R() * 4); g.stroke(); }
-  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; return t;
-}
 
 function windify<T extends THREE.Material>(m: T): T {
   m.onBeforeCompile = (sh) => {
@@ -68,32 +40,75 @@ function windify<T extends THREE.Material>(m: T): T {
   return m;
 }
 
-let mats: Record<Mat, THREE.Material> | null = null;
-export function treeMaterials() {
-  if (mats) return mats;
-  const leafTex = leafTexture();
-  mats = {
-    wood: windify(new THREE.MeshStandardMaterial({ map: barkTexture(), vertexColors: true, roughness: 0.95, metalness: 0 })),
-    leaf: windify(new THREE.MeshStandardMaterial({ map: leafTex, vertexColors: true, roughness: 0.8, alphaTest: 0.45, side: THREE.DoubleSide })),
-    // restrained bioluminescence: emissive tracks vertex colour, kept low so bloom only kisses it
-    glow: windify(new THREE.MeshStandardMaterial({ map: leafTex, vertexColors: true, roughness: 0.4, alphaTest: 0.45, side: THREE.DoubleSide, emissive: '#3aa8ff', emissiveIntensity: 0.55, emissiveMap: leafTex })),
-  };
-  return mats;
+/** Leaf atlas per species (blueprint 'Leaf & foliage variants'). Palm fronds, conifer needles, flowers: no atlas in the library. */
+const ATLAS: Partial<Record<SpeciesId, Atlas>> = { canopy: 'Broadleaf', blossom: 'Wisteria', crimson: 'Maple', lumina: 'Lumina', shrub: 'Monstera', fern: 'Fern' };
+const SEASON_TINT: Record<Season, string> = { Spring: '#e6ffd8', Summer: '#ffffff', Autumn: '#ffb36a', Winter: '#c9d3dc' };
+export const forestSeason = { current: 'Summer' as Season };
+
+let base: Record<'wood' | 'stone' | 'solid' | 'solidS' | 'glow', THREE.Material> | null = null;
+const leafMats = new Map<Atlas, THREE.MeshStandardMaterial>();
+function baseMats() {
+  return (base ||= {
+    wood: windify(pbr('13_Tree_Bark', [1, 1], { vertexColors: true, metalness: 0 })),
+    stone: pbr('15_Rock_Surface', [1, 1], { vertexColors: true, metalness: 0, flatShading: true }),
+    solid: windify(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 })),
+    solidS: windify(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, color: SEASON_TINT[forestSeason.current] })),
+    // restrained bioluminescence
+    glow: windify(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, emissive: '#3aa8ff', emissiveIntensity: 0.55 })),
+  });
 }
+function atlasFolder(a: Atlas, season: Season) { return a === 'Lumina' ? '17_Leaves_Lumina_Lumina' : `17_Leaves_${a}_${season}`; }
+/** Leaf card material: Albedo + Opacity cut-out (alphaTest), Normal, Roughness, Translucency as a faint back-light emissive. */
+function leafMat(a: Atlas) {
+  let m = leafMats.get(a);
+  if (!m) {
+    const f = atlasFolder(a, forestSeason.current); const glow = a === 'Lumina';
+    m = windify(new THREE.MeshStandardMaterial({
+      map: tex(f, 'Albedo'), alphaMap: tex(f, 'Opacity'), normalMap: tex(f, 'Normal'), roughnessMap: tex(f, 'Roughness'), roughness: 1, metalness: 0,
+      emissiveMap: tex(f, 'Translucency'), emissive: glow ? '#4ab8ff' : '#6f8a3a', emissiveIntensity: glow ? 0.9 : 0.18,
+      alphaTest: 0.5, side: THREE.DoubleSide, vertexColors: true,
+    }));
+    leafMats.set(a, m);
+  }
+  return m;
+}
+export function materialFor(id: SpeciesId, k: Mat): THREE.Material {
+  if (k === 'leaf') return leafMat(ATLAS[id] || 'Broadleaf');
+  if (k === 'glowCard') return leafMat('Lumina');
+  return baseMats()[k];
+}
+/** Swap every seasonal leaf atlas (Lumina is season-less) and dispose the textures of the old season. */
+export function setSeason(season: Season) {
+  if (season === forestSeason.current) return; forestSeason.current = season;
+  for (const [a, m] of leafMats) {
+    if (a === 'Lumina') continue;
+    release(m); const f = atlasFolder(a, season);
+    m.map = tex(f, 'Albedo'); m.alphaMap = tex(f, 'Opacity'); m.normalMap = tex(f, 'Normal'); m.roughnessMap = tex(f, 'Roughness'); m.emissiveMap = tex(f, 'Translucency');
+    m.emissive.set(season === 'Autumn' ? '#8a5a20' : season === 'Winter' ? '#6a7480' : '#6f8a3a'); m.needsUpdate = true;
+  }
+  (baseMats().solidS as THREE.MeshStandardMaterial).color.set(SEASON_TINT[season]);
+}
+/** kept for callers that only need the shared base materials */
+export function treeMaterials() { return baseMats(); }
 
 // ---------------- modular part builders ----------------
 const UP = new THREE.Vector3(0, 1, 0);
 class Kit {
-  parts: Record<Mat, THREE.BufferGeometry[]> = { wood: [], leaf: [], glow: [] };
+  parts: Record<Mat, THREE.BufferGeometry[]> = { wood: [], stone: [], leaf: [], glowCard: [], solid: [], solidS: [], glow: [] };
+  /** seasonal species: their untextured foliage volumes follow the season tint */
+  seasonal = false;
   constructor(public R: () => number, public lod: number) {}
-  private finish(g: THREE.BufferGeometry, color: THREE.ColorRepresentation, sway: number, flutter: number, solidUV: boolean) {
+  /** route untextured foliage (cores, vines, petals, fronds) away from the alpha-tested atlas */
+  private route(mat: Mat): Mat { return mat === 'leaf' ? (this.seasonal ? 'solidS' : 'solid') : mat; }
+  private finish(g: THREE.BufferGeometry, color: THREE.ColorRepresentation, sway: number, flutter: number, solidUV: boolean | null, wood = false) {
     const ng = g.index ? g.toNonIndexed() : g; const n = ng.attributes.position.count; const c = new THREE.Color(color);
     const col = new Float32Array(n * 3); const w = new Float32Array(n * 2);
     const jitter = 0.9 + this.R() * 0.2;
+    if (solidUV === null) c.lerp(new THREE.Color('#ffffff'), 0.75); // textured cards: atlas supplies the colour
+    if (wood) c.lerp(new THREE.Color('#ffffff'), 0.55);             // bark/rock albedo supplies the colour
     for (let i = 0; i < n; i++) { col[i * 3] = c.r * jitter; col[i * 3 + 1] = c.g * jitter; col[i * 3 + 2] = c.b * jitter; w[i * 2] = sway; w[i * 2 + 1] = flutter; }
     ng.setAttribute('color', new THREE.BufferAttribute(col, 3)); ng.setAttribute('aWind', new THREE.BufferAttribute(w, 2));
     if (!ng.attributes.uv) ng.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
-    if (solidUV) { const uv = ng.attributes.uv as THREE.BufferAttribute; for (let i = 0; i < n; i++) uv.setXY(i, 0.75 + (uv.getX(i) - 0.5) * 0.3, 0.5 + (uv.getY(i) - 0.5) * 0.6); }
     for (const k of Object.keys(ng.attributes)) if (!['position', 'normal', 'uv', 'color', 'aWind'].includes(k)) ng.deleteAttribute(k);
     return ng;
   }
@@ -108,7 +123,7 @@ class Kit {
       const g = new THREE.CylinderGeometry(rb, ra * 1.02, len * 1.04, radial, 1, true); g.translate(0, len / 2, 0);
       g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(UP, b.clone().sub(a).normalize())); g.translate(a.x, a.y, a.z);
       const uv = g.attributes.uv as THREE.BufferAttribute; for (let k = 0; k < uv.count; k++) uv.setY(k, uv.getY(k) * len * 0.3);
-      this.parts[mat].push(this.finish(g, color, Math.max(0, a.y) * swayK, 0, mat !== 'wood'));
+      this.parts[this.route(mat)].push(this.finish(g, color, Math.max(0, a.y) * swayK, 0, mat !== 'wood', mat === 'wood'));
     }
   }
   /** Foliage cluster: solid low-poly core + crossed alpha leaf cards (hi) or a single blob (lo). */
@@ -117,20 +132,19 @@ class Kit {
     const core = new THREE.IcosahedronGeometry(r * (this.lod ? 0.95 : 0.72), this.lod ? 0 : 1); core.scale(1, flat, 1);
     const pos = core.attributes.position as THREE.BufferAttribute; for (let i = 0; i < pos.count; i++) { const k = 0.85 + this.R() * 0.3; pos.setXYZ(i, pos.getX(i) * k, pos.getY(i) * k, pos.getZ(i) * k); }
     core.computeVertexNormals(); core.translate(c.x, c.y, c.z);
-    this.parts[mat].push(this.finish(core, new THREE.Color(color).multiplyScalar(0.8), sway, 0.3, true));
+    this.parts[this.route(mat)].push(this.finish(core, new THREE.Color(color).multiplyScalar(0.8), sway, 0.3, true));
     if (this.lod) return;
     const n = opts.cards ?? 5;
     for (let i = 0; i < n; i++) {
       const p = new THREE.PlaneGeometry(r * 1.5, r * 1.5);
-      const uv = p.attributes.uv as THREE.BufferAttribute; for (let k = 0; k < uv.count; k++) uv.setX(k, uv.getX(k) * 0.5);
       p.applyQuaternion(new THREE.Quaternion().setFromEuler(new THREE.Euler(this.R() * 3, this.R() * 3, this.R() * 3)));
       const d = new THREE.Vector3(this.R() - 0.5, (this.R() - 0.3) * flat, this.R() - 0.5).multiplyScalar(r * 0.9);
       p.translate(c.x + d.x, c.y + d.y, c.z + d.z);
-      this.parts[mat].push(this.finish(p, color, sway, 1, false));
+      this.parts[mat === 'glow' ? 'glowCard' : 'leaf'].push(this.finish(p, color, sway, 1, null));
     }
   }
   /** Generic solid shape (cones, caps, petals, rocks). */
-  solid(g: THREE.BufferGeometry, color: THREE.ColorRepresentation, mat: Mat, sway: number, flutter = 0) { this.parts[mat].push(this.finish(g, color, sway, flutter, mat !== 'wood')); }
+  solid(g: THREE.BufferGeometry, color: THREE.ColorRepresentation, mat: Mat, sway: number, flutter = 0) { this.parts[this.route(mat)].push(this.finish(g, color, sway, flutter, mat !== 'wood', mat === 'wood' || mat === 'stone')); }
   build(height: number, radius: number): Built {
     const parts: Built['parts'] = {};
     (Object.keys(this.parts) as Mat[]).forEach((k) => { if (this.parts[k].length) parts[k] = mergeGeometries(this.parts[k]); });
@@ -141,7 +155,7 @@ const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
 // ---------------- species (shapes follow the blueprint sheet) ----------------
 function canopy(K: Kit): Built {
-  const R = K.R; const bark = '#6b5340';
+  K.seasonal = true; const R = K.R; const bark = '#6b5340';
   // massive gnarled trunk with buttress roots
   K.limb([v(0, -0.5, 0), v(0.3, 3, 0.2), v(-0.2, 6, 0), v(0, 8.5, 0)], 2.0, 1.1, bark);
   const nRoots = K.lod ? 4 : 7;
@@ -185,7 +199,7 @@ function blossom(K: Kit): Built {
 }
 
 function palm(K: Kit): Built {
-  const R = K.R; const lean = (R() - 0.5) * 2.5;
+  K.seasonal = true; const R = K.R; const lean = (R() - 0.5) * 2.5;
   const top = v(lean, 11, lean * 0.3);
   K.limb([v(0, -0.3, 0), v(lean * 0.2, 4, 0), v(lean * 0.6, 8, lean * 0.15), top], 0.5, 0.3, '#8a7356');
   if (!K.lod) for (let y = 1; y < 10.5; y += 0.7) { const t = y / 11; const g = new THREE.TorusGeometry(0.5 - t * 0.18, 0.06, 4, 10); g.rotateX(Math.PI / 2); g.translate(lean * t * t, y, lean * 0.3 * t * t); K.solid(g, '#6d5a42', 'wood', 0); }
@@ -210,7 +224,7 @@ function palm(K: Kit): Built {
 }
 
 function conifer(K: Kit): Built {
-  const R = K.R; const H = 15 + R() * 4;
+  K.seasonal = true; const R = K.R; const H = 15 + R() * 4;
   K.limb([v(0, -0.3, 0), v(0, H * 0.9, 0)], 0.5, 0.08, '#4a3a2c');
   const tiers = K.lod ? 4 : 8; const greens = ['#2f5e34', '#3c6e3a', '#28502e'];
   for (let i = 0; i < tiers; i++) {
@@ -219,7 +233,7 @@ function conifer(K: Kit): Built {
     for (let k = 0; k < pos.count; k++) if (pos.getY(k) < 0) { const j = 0.8 + R() * 0.4; pos.setXYZ(k, pos.getX(k) * j, pos.getY(k) - R() * 0.4, pos.getZ(k) * j); }
     g.rotateY(R() * 3); g.translate(0, y + h / 2, 0); g.computeVertexNormals();
     K.solid(g, greens[i % 3], 'leaf', 0.025 * y, 0.15);
-    if (!K.lod && i < tiers - 1) K.cluster(v((R() - 0.5) * r, y + h * 0.2, (R() - 0.5) * r), r * 0.5, greens[(i + 1) % 3], { cards: 3, flat: 0.5, sway: 0.025 });
+    if (!K.lod && i < tiers - 1) K.cluster(v((R() - 0.5) * r, y + h * 0.2, (R() - 0.5) * r), r * 0.5, greens[(i + 1) % 3], { cards: 0, flat: 0.5, sway: 0.025 });
   }
   // faint blue glints as on the sheet — a few tiny glow seeds
   if (!K.lod) for (let i = 0; i < 6; i++) { const y = 3 + R() * (H - 5); const r = (1 - (y - 2) / H) * 3; const a = R() * 6.28; const g = new THREE.OctahedronGeometry(0.12); g.translate(Math.cos(a) * r, y, Math.sin(a) * r); K.solid(g, '#9fe0ff', 'glow', 0.025 * y); }
@@ -253,6 +267,7 @@ function lumina(K: Kit): Built {
     const cap = new THREE.SphereGeometry(capR, K.lod ? 8 : 16, K.lod ? 3 : 6, 0, Math.PI * 2, 0, Math.PI * 0.42); cap.scale(1, 0.45, 1); cap.translate(top.x, top.y - capR * 0.22, top.z);
     K.solid(cap, '#2fa8f0', 'glow', 0.05 * h, 0.1);
     const under = new THREE.CircleGeometry(capR * 0.88, K.lod ? 8 : 16); under.rotateX(Math.PI / 2); under.translate(top.x, top.y - capR * 0.22, top.z); K.solid(under, '#1a3f6e', 'glow', 0.05 * h);
+    K.cluster(top.clone().add(v(0, -capR * 0.45, 0)), capR * 0.55, '#bfe8ff', { mat: 'glow', cards: 4, flat: 0.4, sway: 0.05 });
     if (!K.lod) for (let j = 0; j < 7; j++) {
       const aa = (j / 7) * 6.28; const p = top.clone().add(v(Math.cos(aa) * capR * 0.8, -capR * 0.2, Math.sin(aa) * capR * 0.8)); const len = 0.8 + R() * 1.6;
       K.limb([p, p.clone().add(v(0, -len, 0))], 0.035, 0.02, '#8fe4ff', 'glow', 0.06);
@@ -263,13 +278,10 @@ function lumina(K: Kit): Built {
 }
 
 // ground set: shrubs, ferns, flowers, rocks, mushrooms
-function shrub(K: Kit): Built { const R = K.R; const g = ['#4e8a35', '#5f9c3a', '#3e7230']; for (let i = 0; i < (K.lod ? 2 : 4); i++) K.cluster(v((R() - 0.5) * 1.6, 0.6 + R() * 0.5, (R() - 0.5) * 1.6), 0.9 + R() * 0.4, g[i % 3], { cards: 3, flat: 0.7, sway: 0.08 }); return K.build(1.8, 1.6); }
+function shrub(K: Kit): Built { K.seasonal = true; const R = K.R; const g = ['#4e8a35', '#5f9c3a', '#3e7230']; for (let i = 0; i < (K.lod ? 2 : 4); i++) K.cluster(v((R() - 0.5) * 1.6, 0.6 + R() * 0.5, (R() - 0.5) * 1.6), 0.9 + R() * 0.4, g[i % 3], { cards: 3, flat: 0.7, sway: 0.08 }); return K.build(1.8, 1.6); }
 function fern(K: Kit): Built {
-  const R = K.R; const n = K.lod ? 4 : 8;
-  for (let i = 0; i < n; i++) { const a = (i / n) * 6.28 + R() * 0.3; const len = 1.2 + R() * 0.6; const tip = v(Math.cos(a) * len, 0.5 + R() * 0.3, Math.sin(a) * len);
-    const g = new THREE.BufferGeometry(); const side = v(-Math.sin(a), 0, Math.cos(a)).multiplyScalar(0.25); const mid = tip.clone().multiplyScalar(0.5).add(v(0, 0.5, 0));
-    g.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, mid.x + side.x, mid.y, mid.z + side.z, tip.x, tip.y, tip.z, 0, 0, 0, tip.x, tip.y, tip.z, mid.x - side.x, mid.y, mid.z - side.z], 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(new Array(12).fill(0.5), 2)); g.computeVertexNormals(); K.solid(g, i % 2 ? '#5c9a32' : '#76b23c', 'leaf', 0.08, 1); }
+  K.seasonal = true; const R = K.R;
+  for (let i = 0; i < (K.lod ? 1 : 2); i++) K.cluster(v((R() - 0.5) * 0.6, 0.45, (R() - 0.5) * 0.6), 0.75, '#6aa83a', { cards: 4, flat: 0.5, sway: 0.08 });
   return K.build(1, 1.5);
 }
 function flowers(K: Kit): Built {
@@ -279,7 +291,7 @@ function flowers(K: Kit): Built {
     const head = new THREE.IcosahedronGeometry(0.13 + R() * 0.06, 0); head.scale(1, 0.5, 1); head.translate(p.x, p.y + h, p.z); K.solid(head, '#ffffff', 'leaf', 0.1 * h, 0.5); }
   return K.build(0.8, 1);
 }
-function rock(K: Kit): Built { const g = new THREE.DodecahedronGeometry(1, K.lod ? 0 : 1); const pos = g.attributes.position as THREE.BufferAttribute; for (let i = 0; i < pos.count; i++) pos.setY(i, pos.getY(i) * 0.6); g.computeVertexNormals(); K.solid(g, '#7c7d78', 'wood', 0); K.cluster(v(0.2, 0.55, 0), 0.5, '#6b9a3a', { cards: 2, flat: 0.3, sway: 0 }); return K.build(1, 1); }
+function rock(K: Kit): Built { const g = new THREE.DodecahedronGeometry(1, K.lod ? 0 : 1); const pos = g.attributes.position as THREE.BufferAttribute; for (let i = 0; i < pos.count; i++) pos.setY(i, pos.getY(i) * 0.6); g.computeVertexNormals(); K.solid(g, '#9a9b96', 'stone', 0); K.cluster(v(0.2, 0.55, 0), 0.5, '#6b9a3a', { cards: 2, flat: 0.3, sway: 0 }); return K.build(1, 1); }
 function mushroom(K: Kit): Built {
   const R = K.R;
   for (let i = 0; i < (K.lod ? 2 : 4); i++) { const p = v((R() - 0.5) * 1.2, 0, (R() - 0.5) * 1.2); const h = 0.3 + R() * 0.5;
@@ -300,7 +312,7 @@ export const bioGround = (s: number, u: number) => -6 + Math.max(0, Math.abs(u) 
 export const riverU = (s: number) => -24 + Math.sin(s * 0.012) * 8;
 
 interface Inst { m: THREE.Matrix4; p: THREE.Vector3; c: THREE.Color; }
-interface Variant { lod: [Built, Built]; inst: Inst[]; meshes: { lod: number; mesh: THREE.InstancedMesh }[]; }
+interface Variant { id: SpeciesId; lod: [Built, Built]; inst: Inst[]; meshes: { lod: number; mesh: THREE.InstancedMesh }[]; }
 
 export class Forest {
   group = new THREE.Group(); variants: Variant[] = []; stats = { instances: 0, drawn: 0, hi: 0 };
@@ -308,12 +320,11 @@ export class Forest {
   constructor(private track: Track, quality: 'high' | 'low') {
     this.hiDist = quality === 'high' ? 120 : 70; this.farDist = quality === 'high' ? 900 : 600;
     const density = quality === 'high' ? 1 : 0.55;
-    treeMaterials();
     this.place(density);
   }
 
   private variant(id: SpeciesId, seed: number) {
-    const v: Variant = { lod: [buildSpecies(id, seed, 0), buildSpecies(id, seed, 1)], inst: [], meshes: [] };
+    const v: Variant = { id, lod: [buildSpecies(id, seed, 0), buildSpecies(id, seed, 1)], inst: [], meshes: [] };
     this.variants.push(v); return v;
   }
 
@@ -356,11 +367,10 @@ export class Forest {
       const r = R(); const id: SpeciesId = r < 0.32 ? 'shrub' : r < 0.6 ? 'fern' : r < 0.85 ? 'flowers' : r < 0.94 ? 'rock' : 'mushroom';
       put(id, s, u, 0.7 + R() * 0.7, id === 'flowers' ? pick(flowerTints) : undefined); });
     // build instanced meshes: per variant × LOD × material
-    const M = treeMaterials();
     for (const v of this.variants) {
       if (!v.inst.length) continue;
       for (const lod of [0, 1]) for (const [k, geo] of Object.entries(v.lod[lod].parts) as [Mat, THREE.BufferGeometry][]) {
-        const mesh = new THREE.InstancedMesh(geo, M[k], v.inst.length); mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        const mesh = new THREE.InstancedMesh(geo, materialFor(v.id, k), v.inst.length); mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         mesh.frustumCulled = false; mesh.count = 0; mesh.visible = false; v.inst.forEach((_, i) => mesh.setColorAt(i, new THREE.Color(1, 1, 1)));
         this.group.add(mesh); v.meshes.push({ lod, mesh });
       }
@@ -404,12 +414,12 @@ export class Forest {
 /** Export one species (LOD0 + LOD1 as named children) to a GLB ArrayBuffer — used by tests/export-trees.cjs. */
 export async function exportSpeciesGLB(id: SpeciesId, seed = 100): Promise<ArrayBuffer> {
   const { GLTFExporter } = await import('three/examples/jsm/exporters/GLTFExporter.js');
-  const M = treeMaterials(); const root = new THREE.Group(); root.name = id;
+  const root = new THREE.Group(); root.name = id;
   [0, 1].forEach((lod) => {
     const b = buildSpecies(id, seed, lod); const g = new THREE.Group(); g.name = `${id}_LOD${lod}`; g.visible = lod === 0;
     for (const [k, geo] of Object.entries(b.parts) as [Mat, THREE.BufferGeometry][]) {
       const gg = geo.clone(); gg.setAttribute('_wind', gg.attributes.aWind); gg.deleteAttribute('aWind');
-      const src = M[k] as THREE.MeshStandardMaterial; const mat = new THREE.MeshStandardMaterial({ map: src.map, vertexColors: true, roughness: src.roughness, alphaTest: src.alphaTest, side: src.side, emissive: src.emissive, emissiveIntensity: src.emissiveIntensity, emissiveMap: src.emissiveMap });
+      const src = materialFor(id, k) as THREE.MeshStandardMaterial; const mat = new THREE.MeshStandardMaterial({ map: src.map, alphaMap: src.alphaMap, normalMap: src.normalMap, vertexColors: true, roughness: src.roughness, alphaTest: src.alphaTest, side: src.side, emissive: src.emissive, emissiveIntensity: src.emissiveIntensity, emissiveMap: src.emissiveMap, color: src.color });
       mat.name = `tree_${k}`; const mesh = new THREE.Mesh(gg, mat); mesh.name = `${id}_${k}`; g.add(mesh);
     }
     root.add(g);
