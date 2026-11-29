@@ -103,3 +103,9 @@ body.touch #minimap { top: 64px; width: 96px; height: 96px; }
 .vignette.overdrive { opacity: 1; background: radial-gradient(ellipse at center, transparent 40%, rgba(255,110,20,.32)); }
 .vignette.hit { opacity: 1; background: radial-gradient(ellipse at center, transparent 45%, rgba(255,40,40,.3)); transition: none; }
 @media (max-width: 760px) { .cps { top: 52px; } .cps i { width: 10px; } .split { display: none; } }
+body.touch .hud-top { gap: 4px; top: 8px; }
+body.touch .chip { min-width: 0; padding: 3px 8px; white-space: nowrap; }
+body.touch .chip b { font-size: 15px; } body.touch .chip small { font-size: 8px; }
+body.touch .cps { top: 50px; } body.touch .cps i { width: 9px; height: 3px; }
+body.touch .section-name { top: 60px; font-size: 10px; }
+body.touch .meter small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

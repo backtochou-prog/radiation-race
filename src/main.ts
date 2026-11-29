@@ -329,7 +329,7 @@ class Game {
     $('#h-boost').style.width = p.energy + '%'; $('#h-boostpct').textContent = Math.round(p.energy) + '%';
     const sp = p.specialActive ? (p.specialT / p.stats.specialDuration) : 1 - p.specialCd / p.stats.specialCooldown;
     const spb = $('#h-special'); spb.style.width = sp * 100 + '%'; spb.parentElement!.classList.toggle('ready', p.specialCd <= 0); spb.parentElement!.classList.toggle('active', p.specialActive);
-    $('#h-spname').textContent = p.specialActive ? `${p.stats.special} · ACTIVE` : p.specialCd <= 0 ? `${p.stats.special} · READY [SPACE]` : `${p.stats.special} · ${p.specialCd.toFixed(1)}s`;
+    $('#h-spname').textContent = p.specialActive ? `${p.stats.special} · ACTIVE` : p.specialCd <= 0 ? `${p.stats.special} · READY${document.body.classList.contains('touch') ? '' : ' [SPACE]'}` : `${p.stats.special} · ${p.specialCd.toFixed(1)}s`;
     // checkpoint progress pips (4 per lap)
     const cps = $('#h-cps'); if (cps.childElementCount !== LAPS * 4) cps.innerHTML = Array.from({ length: LAPS * 4 }, (_, i) => `<i class="${i % 4 === 0 && i ? 'lapgap' : ''}"></i>`).join('');
     const done = p.cpTotal; Array.from(cps.children).forEach((c, i) => { c.classList.toggle('done', i < done); c.classList.toggle('next', i === done); });
