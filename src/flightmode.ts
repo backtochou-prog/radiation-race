@@ -20,6 +20,7 @@ export interface FlightHost {
 
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector(s) as T;
 const DT = 1 / 120;
+const OFFS_ARK = [[-1.4, 4.6], [1.4, 4.6]], OFFS_NOM = [[-1.55, 2.6], [1.55, 2.6]];
 const INTRO = { hand0: 13.5, hand1: 18.5, end: 18.5 };
 const clamp = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x));
 const smooth = (x: number) => { const t = clamp(x, 0, 1); return t * t * (3 - 2 * t); };
@@ -30,9 +31,17 @@ export class FlightMode {
   introS = 0; rivalFinished = false; done = false; private lastStateLabel = ''; private captionIdx = -1; private gauge: CanvasRenderingContext2D;
   autopilot = false; // QA hook: player flown by the AI pilot
   private eyeTmp = new THREE.Vector3();
+  // scratch objects: the per-frame paths below allocate nothing
+  private tq = new THREE.Quaternion(); private tq2 = new THREE.Quaternion(); private te = new THREE.Euler(); private one = new THREE.Vector3(1, 1, 1);
+  private tv1 = new THREE.Vector3(); private tv2 = new THREE.Vector3(); private tv3 = new THREE.Vector3(); private tv4 = new THREE.Vector3(); private tc = new THREE.Color();
+  private hudT = 0; private txt = new Map<string, string>();
+  private setText(sel: string, v: string) { if (this.txt.get(sel) === v) return; this.txt.set(sel, v); $(sel).textContent = v; }
 
   constructor(public g: FlightHost) {
-    this.fw = new FlightWorld(g.track, g.scene, g.quality);
+    this.fw = new FlightWorld(g.track, g.scene, g.quality, (l) => g.world.addLight(l));
+    // draw-call reduction: bake static parts of each structure group (local space, so rotating groups stay valid)
+    for (const c of this.fw.group.children) if ((c as THREE.Group).isGroup) g.world.mergeStatic(c, 2);
+    g.world.mergeStatic(this.fw.group);
     this.gauge = $<HTMLCanvasElement>('#f-gauge').getContext('2d')!;
     $('#f-skip').addEventListener('pointerdown', (e) => { e.preventDefault(); this.skip(); });
   }
@@ -86,8 +95,8 @@ export class FlightMode {
     // in VR the head is (by construction) at the ship: use the ship's current position so dust/sky never lag a frame
     const eye = vr ? this.eyeTmp.copy(this.player.pos) : this.g.camera.position;
     this.fw.update(t, eye, this.player.speed);
-    this.g.world.update(t, t); this.g.world.forest.update(t, eye, dt);
-    this.g.world.skyGroup.position.copy(eye);
+    this.g.world.update(t, t, eye); this.g.world.forest.update(t, eye, dt);
+    this.g.world.skyGroup.position.copy(eye); this.g.world.updateLights(eye, dt);
     if (st !== 'paused') { this.placeShip(this.player, t, dt); this.placeShip(this.rival, t, dt); this.g.particles.update(dt); this.g.smoke.update(dt); this.g.exhaust.update(dt); }
     if (vr) { vr.update(dt, this, t); this.g.speedLines.obj.visible = false; } else { this.camera(dt, t); this.g.speedLines.obj.visible = true; }
     const p = this.player; const v = p.speed;
@@ -117,13 +126,13 @@ export class FlightMode {
     const kb = this.g.input.readFlight(dt); const vrIn = this.g.vr?.readFlight() ?? null;
     const manual: FlightInput = this.autopilot || p.finished ? noInput() : vrIn ? { throttle: Math.max(vrIn.throttle, kb.throttle), brake: Math.max(vrIn.brake, kb.brake), yaw: THREE.MathUtils.clamp(vrIn.yaw + kb.yaw, -1, 1), pitch: THREE.MathUtils.clamp(vrIn.pitch + kb.pitch, -1, 1), special: vrIn.special || kb.special } : kb;
     if (this.autopilot || p.finished || w < 1) {
-      this.helper.drive(p, target(p), F.spheres, 0, this.inTunnel(p)); const a = p.input; const b = this.autopilot || p.finished ? a : manual;
+      this.helper.drive(p, target(p), F.grid, 0, this.inTunnel(p)); const a = p.input; const b = this.autopilot || p.finished ? a : manual;
       const k = this.autopilot || p.finished ? 0 : w;
       p.input = { throttle: k > 0.5 ? b.throttle : a.throttle, brake: k > 0.5 ? b.brake : 0, yaw: a.yaw * (1 - k) + b.yaw * k, pitch: a.pitch * (1 - k) + b.pitch * k, special: k > 0.9 && b.special };
     } else p.input = manual;
     const gap = (r.beacon - p.beacon) * 3000 + (target(p).distanceTo(p.pos) - target(r).distanceTo(r.pos));
-    if (!r.finished) this.pilot.drive(r, target(r), F.spheres, -gap, this.inTunnel(r)); else { r.input = noInput(); r.input.brake = 1; }
-    for (const b of [p, r]) b.update(dt, F.spheres, F.tube, this.seed + (b === r ? 3.3 : 0));
+    if (!r.finished) this.pilot.drive(r, target(r), F.grid, -gap, this.inTunnel(r)); else { r.input = noInput(); r.input.brake = 1; }
+    for (const b of [p, r]) b.update(dt, F.grid, F.tube, this.seed + (b === r ? 3.3 : 0));
     // beacon progress
     for (const b of [p, r]) {
       if (b.finished) continue; const bc = F.beacons[b.beacon];
@@ -134,9 +143,9 @@ export class FlightMode {
       }
     }
     // ship-to-ship contact
-    const d = r.pos.clone().sub(p.pos); const rr = p.spec.radius + r.spec.radius; const dl = d.length();
+    const d = this.tv1.subVectors(r.pos, p.pos); const rr = p.spec.radius + r.spec.radius; const dl = d.length();
     if (dl < rr && dl > 0.01) {
-      const n = d.divideScalar(dl); const rel = r.vel.clone().sub(p.vel).dot(n);
+      const n = d.divideScalar(dl); const rel = this.tv2.subVectors(r.vel, p.vel).dot(n);
       const mp = p.shielded ? 6 : p.spec.mass, mr = r.shielded ? 6 : r.spec.mass;
       if (rel < 0) { const j = -1.6 * rel / (1 / mp + 1 / mr); p.vel.addScaledVector(n, -j / mp); r.vel.addScaledVector(n, j / mr); p.shake = r.shake = 0.6; p.events.push({ type: 'hit', severity: 0.3 }); }
       p.pos.addScaledVector(n, -(rr - dl) * 0.5); r.pos.addScaledVector(n, (rr - dl) * 0.5);
@@ -186,8 +195,8 @@ export class FlightMode {
   // ---------------------------------------------------------------- rendering helpers
   private placeShip(b: FlightBody, t: number, dt: number) {
     const m = this.g.models[b.id]; const v = b.speed; const over = v / b.danger;
-    const q = b.quat.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-b.angVel.x * 0.12, 0, b.bank, 'YXZ')));
-    m.root.matrixAutoUpdate = false; m.root.matrix.compose(b.pos, q, new THREE.Vector3(1, 1, 1)); m.root.matrixWorldNeedsUpdate = true;
+    const q = this.tq.copy(b.quat).multiply(this.tq2.setFromEuler(this.te.set(-b.angVel.x * 0.12, 0, b.bank, 'YXZ')));
+    m.root.matrixAutoUpdate = false; m.root.matrix.compose(b.pos, q, this.one); m.root.matrixWorldNeedsUpdate = true;
     // engine glow & flame grow with throttle and speed; white-hot past the limit; orange in Overdrive
     const thrust = Math.min(b.overdrive ? 2.6 : 1.7, 0.2 + b.input.throttle * 0.6 + Math.min(0.9, over * 0.5) + (b.overdrive ? 1.2 : 0));
     const fc = b.overdrive ? '#ff8a20' : over > 1 ? '#ffffff' : b.id === 'ark' ? '#ff7a1f' : '#7fe8ff';
@@ -195,18 +204,18 @@ export class FlightMode {
     m.sprites.forEach((sp, i) => { (sp.userData.sheet as { setFrame: (f: number) => void }).setFrame(t * 18 + i * 3); const k = sp.userData.base * (0.5 + thrust * 0.45); sp.scale.set(k, k * 1.4, 1); (sp.material as THREE.SpriteMaterial).color.set(fc); });
     const sh = m.shield.material as THREE.ShaderMaterial; sh.uniforms.k.value = b.shielded ? 1 : 0; sh.uniforms.t.value = t; m.shield.visible = b.shielded;
     // exhaust ribbons + particles
-    const rot = new THREE.Matrix4().extractRotation(m.root.matrix); const back = new THREE.Vector3(0, 0, 1).applyMatrix4(rot); const right = new THREE.Vector3(1, 0, 0).applyMatrix4(rot);
-    const offs = b.id === 'ark' ? [[-1.4, 4.6], [1.4, 4.6]] : [[-1.55, 2.6], [1.55, 2.6]];
+    const back = this.tv1.set(0, 0, 1).applyQuaternion(q); const right = this.tv2.set(1, 0, 0).applyQuaternion(q);
+    const offs = b.id === 'ark' ? OFFS_ARK : OFFS_NOM;
     this.g.trails[b.id].forEach((tr, i) => {
-      const lp = new THREE.Vector3(offs[i][0], 0, offs[i][1]).applyMatrix4(m.root.matrix);
+      const lp = this.tv3.set(offs[i][0], 0, offs[i][1]).applyMatrix4(m.root.matrix);
       if (tr.last && tr.last.distanceTo(lp) > 60) tr.reset();
       tr.color.set(fc); tr.intensity = Math.min(1, 0.2 + b.input.throttle * 0.4 + over * 0.4); tr.width = (b.id === 'ark' ? 0.5 : 0.18) * (1 + Math.min(1.5, over)); tr.push(lp, right);
     });
     const rate = Math.round((b.input.throttle ? 3 : 0.6) * (1 + Math.min(2, over)) * dt * 60);
-    const col = new THREE.Color(fc).multiplyScalar(b.id === 'ark' ? 0.35 : 0.8);
+    const col = this.tc.set(fc).multiplyScalar(b.id === 'ark' ? 0.35 : 0.8);
     for (let j = 0; j < rate; j++) {
-      const o = offs[j % 2]; const pp = new THREE.Vector3(o[0], 0, o[1] + 0.5).applyMatrix4(m.root.matrix);
-      const vel = b.vel.clone().multiplyScalar(0.85).addScaledVector(back, b.id === 'ark' ? 10 : 25).add(new THREE.Vector3(Math.random() - .5, Math.random() - .5, Math.random() - .5).multiplyScalar(4));
+      const o = offs[j % 2]; const pp = this.tv3.set(o[0], 0, o[1] + 0.5).applyMatrix4(m.root.matrix);
+      const vel = this.tv4.copy(b.vel).multiplyScalar(0.85).addScaledVector(back, b.id === 'ark' ? 10 : 25); vel.x += (Math.random() - .5) * 4; vel.y += (Math.random() - .5) * 4; vel.z += (Math.random() - .5) * 4;
       (b.id === 'ark' ? this.g.smoke : this.g.exhaust).emit(pp, vel, col, b.id === 'ark' ? 0.9 : 0.5);
     }
   }
@@ -247,7 +256,9 @@ export class FlightMode {
   // ---------------------------------------------------------------- HUD
   private hud(dt: number) {
     const p = this.player, r = this.rival, F = this.fw; const v = p.speed; const D = p.danger; const N = F.beacons.length;
-    $('#f-speed').textContent = String(Math.round(v));
+    const bi0 = Math.min(p.beacon, N - 1); this.marker($('#f-mark'), F.beacons[bi0].pos, `${(F.beacons[bi0].pos.distanceTo(p.pos) / 1000).toFixed(1)} km`); this.marker($('#f-rmark'), r.pos, '');
+    this.hudT -= dt; if (this.hudT > 0) return; this.hudT = 1 / 15;
+    this.setText('#f-speed', String(Math.round(v)));
     const label = p.state === 'thrust' ? 'THRUST' : p.state === 'brake' ? 'BRAKE' : p.state === 'reverse' ? 'REVERSE' : 'COAST';
     if (label !== this.lastStateLabel) { this.lastStateLabel = label; $('#f-state').textContent = label; $('#f-state').className = 'fstate ' + label.toLowerCase(); }
     // throttle indicator: thrust output (up) vs drag/brake (down), centred
@@ -270,16 +281,15 @@ export class FlightMode {
     g.fillText('LIMIT ' + Math.round(D), cx + Math.cos(ang(D)) * (R + 16), cy + Math.sin(ang(D)) * (R + 16));
     // objective & rival
     const bi = Math.min(p.beacon, N - 1); const b = F.beacons[bi]; const dist = b.pos.distanceTo(p.pos);
-    $('#f-beacon').textContent = p.finished ? 'HALO GATE REACHED' : `BEACON ${p.beacon + 1}/${N} · ${b.name.toUpperCase()} · ${(dist / 1000).toFixed(2)} km`;
-    $('#f-time').textContent = fmt(this.time);
+    this.setText('#f-beacon', p.finished ? 'HALO GATE REACHED' : `BEACON ${p.beacon + 1}/${N} · ${b.name.toUpperCase()} · ${(dist / 1000).toFixed(2)} km`);
+    this.setText('#f-time', fmt(this.time));
     const rd = r.pos.distanceTo(p.pos); const ahead = r.beacon > p.beacon || (r.beacon === p.beacon && F.beacons[Math.min(r.beacon, N - 1)].pos.distanceTo(r.pos) < dist);
-    $('#f-rival').textContent = `${SHIPS[r.id].name} · ${Math.min(r.beacon + 1, N)}/${N} · ${(rd / 1000).toFixed(2)} km ${ahead ? 'AHEAD' : 'BEHIND'}`;
+    this.setText('#f-rival', `${SHIPS[r.id].name} · ${Math.min(r.beacon + 1, N)}/${N} · ${(rd / 1000).toFixed(2)} km ${ahead ? 'AHEAD' : 'BEHIND'}`);
     // ability
     const sp = p.specialT > 0 ? p.specialT / (p.id === 'ark' ? 4 : 2.6) : 1 - p.specialCd / (p.id === 'ark' ? 13 : 11);
-    $('#f-ab').style.width = sp * 100 + '%'; $('#f-abname').textContent = `${p.id === 'ark' ? 'ENERGY SHIELD' : 'OVERDRIVE'} · ${p.specialT > 0 ? 'ACTIVE' : p.specialCd <= 0 ? 'READY [SHIFT]' : p.specialCd.toFixed(1) + 's'}`;
+    $('#f-ab').style.width = sp * 100 + '%'; this.setText('#f-abname', `${p.id === 'ark' ? 'ENERGY SHIELD' : 'OVERDRIVE'} · ${p.specialT > 0 ? 'ACTIVE' : p.specialCd <= 0 ? 'READY [SHIFT]' : p.specialCd.toFixed(1) + 's'}`);
     // world-space markers projected to screen (beacon + rival); clamp to the edge when off-screen
-    this.marker($('#f-mark'), b.pos, `${(dist / 1000).toFixed(1)} km`);
-    this.marker($('#f-rmark'), r.pos, '');
+
     void dt;
   }
   private marker(el: HTMLElement, world: THREE.Vector3, text: string) {

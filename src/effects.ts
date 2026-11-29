@@ -66,7 +66,7 @@ export class Trail {
   get last() { return this.pts[0]; }
   reset() { this.pts.length = 0; this.col.fill(0); this.mesh.geometry.attributes.color.needsUpdate = true; }
   push(p: THREE.Vector3, side: THREE.Vector3) {
-    this.pts.unshift(p.clone()); if (this.pts.length > this.n) this.pts.pop();
+    const reuse = this.pts.length >= this.n ? this.pts.pop()! : new THREE.Vector3(); this.pts.unshift(reuse.copy(p)); // ring reuse: no per-frame allocation
     for (let i = 0; i < this.n; i++) {
       const q = this.pts[Math.min(i, this.pts.length - 1)]; const f = 1 - i / (this.n - 1);
       const w = this.width * (0.3 + 0.7 * f);
@@ -100,7 +100,7 @@ export class Shockwaves {
 /** One-shot animated sprite-sheet bursts (e.g. 27 Shield Effect Sprites on Energy Shield activation). */
 export class SheetBursts {
   private pool: { sp: THREE.Sprite; t: number; dur: number; size: number; setFrame: (f: number) => void }[] = [];
-  constructor(private scene: THREE.Scene, private make: () => { tex: THREE.Texture; setFrame: (f: number) => void }, n = 3) {
+  constructor(scene: THREE.Scene, make: () => { tex: THREE.Texture; setFrame: (f: number) => void }, n = 3) {
     for (let i = 0; i < n; i++) { const sh = make(); const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: sh.tex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })); sp.visible = false; scene.add(sp); this.pool.push({ sp, t: 1, dur: 1, size: 1, setFrame: sh.setFrame }); }
   }
   spawn(pos: THREE.Vector3, size: number, dur = 0.7, color = '#ffffff') {

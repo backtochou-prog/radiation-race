@@ -75,6 +75,7 @@ export class VRCockpit {
     this.cockpit.add(new THREE.AmbientLight('#8fb0d0', 0.6));
     const key = new THREE.PointLight('#bfe8ff', 6, 6, 1.5); key.position.set(0, 1.6, -0.6); this.cockpit.add(key);
     this.buildScreens(metal); this.buildControls(metal, carbon, orange); this.buildButtons(carbon); this.buildComfort(); this.buildArrow();
+    this.cockpit.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m && !Array.isArray(m) && m.transparent && m.side === THREE.DoubleSide) m.forceSinglePass = true; });
     this.ready = true;
   }
 

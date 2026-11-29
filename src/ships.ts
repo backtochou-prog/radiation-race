@@ -100,7 +100,7 @@ export function buildArk(): ShipModel {
   const glass = glassMat('07_Ark_Glass_Dome', [12, 1], shipOptions.transmission, { color: '#cfefff' });
   lathe([[3.95, 0.18], [4.02, 0.5], [3.9, 0.85], [3.6, 1.0]], glass);
   // interior: forest floor ring, lake, tiny trees, waterfalls, central core column
-  const floor = new THREE.Mesh(new THREE.RingGeometry(1.0, 3.9, 64), pbr('09_Biosphere_Floor', [3, 3], { metalness: 0 })); // 09 Biosphere Floor floor.rotation.x = -Math.PI / 2; floor.position.y = 0.2; root.add(floor);
+  const floor = new THREE.Mesh(new THREE.RingGeometry(1.0, 3.9, 64), pbr('09_Biosphere_Floor', [3, 3], { metalness: 0 })); floor.rotation.x = -Math.PI / 2; floor.position.y = 0.2; root.add(floor); // 09 Biosphere Floor
   const lake = new THREE.Mesh(new THREE.RingGeometry(1.6, 2.3, 48, 1, 0.6, 2.2), new THREE.MeshStandardMaterial({ color: '#2b8fc4', emissive: '#0d3a55', roughness: 0.1, metalness: 0.3 })); lake.rotation.x = -Math.PI / 2; lake.position.y = 0.22; root.add(lake);
   const treeG = new THREE.ConeGeometry(0.16, 0.45, 5); treeG.translate(0, 0.42, 0);
   const trees = new THREE.InstancedMesh(treeG, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9, flatShading: true }), 70);
@@ -258,13 +258,15 @@ export function buildNomade(): ShipModel {
   return { root, flames, shield, sprites };
 }
 
+let shipManifest: Promise<string[]> | null = null;
 /** Optional external GLB; procedural model is used if the file is missing or fails. */
 export async function loadShip(id: ShipId): Promise<ShipModel> {
   const proc = id === 'ark' ? buildArk() : buildNomade();
   try {
+    // optional external models are listed in assets/ships/available.json (no blind probing → no 404s)
+    const list = (shipManifest ||= fetch('./assets/ships/available.json').then((r) => (r.ok ? r.json() : [])).catch(() => [])) as Promise<string[]>;
+    if (!(await list).includes(id)) return proc;
     const url = `./assets/ships/${id}.glb`;
-    const head = await fetch(url, { method: 'HEAD' });
-    if (!head.ok || !(head.headers.get('content-type') || '').match(/model|octet|gltf/)) return proc;
     const gltf = await new GLTFLoader().loadAsync(url);
     const model = gltf.scene; const box = new THREE.Box3().setFromObject(model); const size = box.getSize(new THREE.Vector3());
     const target = id === 'ark' ? 8.5 : 5; const k = target / Math.max(size.x, size.z);

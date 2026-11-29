@@ -85,6 +85,7 @@ class Game {
     this.vr = new VRCockpit(this.renderer, this.scene, this.camera, this.sfx);
     this.vr.onExit = () => { this.vrPerf(false); if (this.flight.active && (this.state === 'race' || this.state === 'intro')) this.act('pause'); };
     this.flight = new FlightMode(this as never);
+    optimizeMaterials(this.scene);
     const vrBtn = $<HTMLButtonElement>('#vr-btn');
     const vrLabel = () => { vrBtn.disabled = !this.vr.supported; vrBtn.textContent = this.vr.supported ? 'VR Cockpit (Quest)' : 'VR Cockpit · no headset detected'; };
     vrLabel(); document.addEventListener('vr-support', vrLabel);
@@ -182,6 +183,7 @@ class Game {
     this.raceTime = 0; this.track.time = 0; this.lastSection = -1; this.particles.clear(); this.smoke.clear(); this.exhaust.clear(); this.ai = new AIDriver(0.97); this.splitText = ''; Object.values(this.trails).flat().forEach((t) => t.reset());
   }
   startRace(id: ShipId) {
+    if (this.flight?.active) this.flight.stop(); this.mode = 'race'; // the race owns its mode (flight is the default)
     this.setupRace(id); this.countdown = 3.999; this.show('countdown'); this.clock.getDelta();
     this.camPos.copy(this.track.point(-30, 0, 12)); this.flash('');
   }
@@ -419,7 +421,7 @@ class Game {
       if (store.data.settings.quality === 'high' && !this.renderer.xr.isPresenting) this.composer.render(); else this.renderer.render(this.scene, this.camera);
       return;
     }
-    this.world.skyGroup.position.copy(this.camera.position);
+    this.world.skyGroup.position.copy(this.camera.position); this.world.updateLights(this.camera.position, dt);
     if (this.state === 'countdown') {
       const before = Math.ceil(this.countdown); this.countdown -= dt; const now = Math.ceil(this.countdown);
       const cd = $('#countdown'); cd.textContent = now > 0 ? String(Math.min(3, now)) : 'GO';
@@ -436,7 +438,7 @@ class Game {
       this.renderPass.scene = this.preview; this.renderPass.camera = this.previewCam;
       this.sfx.engine(this.chosen, 0, 0, 0, false, false, false, false);
     } else {
-      this.world.update(t, this.raceTime);
+      this.world.update(t, this.raceTime, this.camera.position);
       this.world.forest.update(t, this.camera.position, dt);
       if (this.state !== 'paused') {
         this.placeShip(this.player, this.models[this.player.stats.id], t, dt); this.placeShip(this.rival, this.models[this.rival.stats.id], t, dt);
@@ -457,6 +459,17 @@ class Game {
     this.renderer.info.reset();
     if (store.data.settings.quality === 'high') this.composer.render(); else this.renderer.render(this.renderPass.scene, this.renderPass.camera);
   }
+}
+
+/**
+ * three.js draws transparent + DoubleSide materials in two passes and flips material.needsUpdate for each pass,
+ * forcing a shader-program re-check every frame (measured: 19 materials, ~40 program lookups/10 frames, most of the
+ * per-frame GC churn) and doubling their draw calls. Single-pass them: glass/foliage/fx sort fine in one pass here.
+ */
+export function optimizeMaterials(root: THREE.Object3D) {
+  let n = 0;
+  root.traverse((o) => { const ms = (o as THREE.Mesh).material; if (!ms) return; (Array.isArray(ms) ? ms : [ms]).forEach((m) => { if (m.transparent && m.side === THREE.DoubleSide && !m.forceSinglePass) { m.forceSinglePass = true; n++; } }); });
+  return n;
 }
 
 const game = new Game();

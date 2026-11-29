@@ -97,14 +97,13 @@ export class Track {
     return out.copy(this._p).addScaledVector(this._r, u).addScaledVector(this._u, v);
   }
   /** Matrix with X=right, Y=up, Z=-tangent (three.js forward is -Z). */
+  private _b = new THREE.Vector3(); private _s = new THREE.Vector3();
   matrix(s: number, u: number, v: number, scale = 1, out = new THREE.Matrix4()) {
     this.frame(s, this._p, this._t, this._r, this._u);
-    const back = this._t.clone().negate();
-    out.makeBasis(this._r, this._u, back);
-    out.scale(new THREE.Vector3(scale, scale, scale));
-    const pos = this._p.clone().addScaledVector(this._r, u).addScaledVector(this._u, v);
-    out.setPosition(pos);
-    return out;
+    out.makeBasis(this._r, this._u, this._b.copy(this._t).negate());
+    if (scale !== 1) out.scale(this._s.set(scale, scale, scale));
+    this._p.addScaledVector(this._r, u).addScaledVector(this._u, v);
+    return out.setPosition(this._p); // allocation-free: called every frame by animated corridor machinery
   }
 
   private buildObstacles() {

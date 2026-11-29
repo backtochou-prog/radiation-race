@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { Track, rng, PLANET_RADIUS } from './track';
 import { pbr, tex } from './texlib';
 import { glowSprite } from './textures';
-import { Sphere, TubeCollider } from './flight';
+import { Sphere, TubeCollider, SphereGrid } from './flight';
 
 /**
  * OPEN SPACE around the Halo Run planet. The existing track world (planet, Halo ring, Industrial Corridor,
@@ -18,12 +18,12 @@ export interface Beacon { pos: THREE.Vector3; normal: THREE.Vector3; radius: num
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
 export class FlightWorld {
-  group = new THREE.Group(); spheres: Sphere[] = []; beacons: Beacon[] = []; tube: TubeCollider;
+  group = new THREE.Group(); spheres: Sphere[] = []; grid!: SphereGrid; beacons: Beacon[] = []; tube: TubeCollider;
   introPath: THREE.CatmullRomCurve3; landmarks: { name: string; pos: THREE.Vector3 }[] = [];
   private anim: ((t: number) => void)[] = [];
   dust: THREE.Points; private dustPos: Float32Array; private dustN = 1800;
 
-  constructor(private track: Track, scene: THREE.Scene, quality: 'high' | 'low') {
+  constructor(private track: Track, scene: THREE.Scene, quality: 'high' | 'low', private addLight: (l: THREE.PointLight) => void = () => {}) {
     scene.add(this.group); this.group.visible = false;
     const q = quality === 'high' ? 1 : 0.55;
     this.planetColliders();
@@ -37,6 +37,7 @@ export class FlightWorld {
     this.trackColliders();
     this.tube = this.corridorTube();
     this.placeBeacons();
+    this.grid = new SphereGrid(this.spheres);
     this.introPath = new THREE.CatmullRomCurve3([V(10400, 2600, 10200), V(9300, 1900, 9300), V(8200, 1500, 8100), V(7300, 1150, 6900), V(6750, 1000, 6050)], false, 'centripetal');
     // space dust for parallax near the camera
     this.dustPos = new Float32Array(this.dustN * 3); for (let i = 0; i < this.dustPos.length; i++) this.dustPos[i] = (Math.random() - 0.5) * 500;
@@ -103,7 +104,7 @@ export class FlightWorld {
     g.updateMatrixWorld(true);
     // colliders: spheres along the ring arc, hub, spokes
     const w = new THREE.Vector3();
-    for (let i = 0; i <= 80; i++) { const a = (i / 80) * Math.PI * 1.72 + 0.4; w.set(Math.cos(a) * R, Math.sin(a) * R, 0); this.spheres.push({ c: g.localToWorld(w.clone()), r: 26, kind: 'station' }); }
+    for (let i = 0; i <= 80; i++) { const a = (i / 80) * Math.PI * 1.72 + 0.4; w.set(Math.cos(a) * R, Math.sin(a) * R, 0); this.spheres.push({ c: g.localToWorld(w.clone()), r: 26, kind: 'dyn' }); }
     this.spheres.push({ c: g.localToWorld(V(0, 0, 0)), r: 62, kind: 'station' }, { c: g.localToWorld(V(0, 0, 45)), r: 55, kind: 'station' }, { c: g.localToWorld(V(0, 0, -45)), r: 55, kind: 'station' });
     // the ring keeps turning slowly; colliders are rebuilt from the group every few seconds
     const base = this.spheres.length;
@@ -111,7 +112,7 @@ export class FlightWorld {
       if (t - last < 0.5) return; last = t; g.updateMatrixWorld(true);
       for (let i = 0; i <= 80; i++) { const a = (i / 80) * Math.PI * 1.72 + 0.4; this.spheres[base - 84 + i].c.copy(g.localToWorld(w.set(Math.cos(a) * R, Math.sin(a) * R, 0))); }
     })());
-    const l = new THREE.PointLight('#ff8a4a', 4000, 900, 1.5); l.position.copy(c); this.group.add(l);
+    const l = new THREE.PointLight('#ff8a4a', 4000, 900, 1.5); l.position.copy(c); this.addLight(l);
   }
 
   private refinery(c: THREE.Vector3) {
@@ -134,7 +135,7 @@ export class FlightWorld {
     }
     const vent = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowSprite('rgba(120,255,160,0.9)'), blending: THREE.AdditiveBlending, depthWrite: false }));
     vent.position.set(0, 260, 0); vent.scale.setScalar(240); g.add(vent); this.anim.push((t) => { vent.material.opacity = 0.5 + Math.sin(t * 1.7) * 0.3; });
-    const l = new THREE.PointLight('#7dffb0', 3000, 900, 1.5); l.position.copy(c).add(V(0, 260, 0)); this.group.add(l);
+    const l = new THREE.PointLight('#7dffb0', 3000, 900, 1.5); l.position.copy(c).add(V(0, 260, 0)); this.addLight(l);
   }
 
   private asteroidField(c: THREE.Vector3, radius: number, n: number, seed: number, name: string) {

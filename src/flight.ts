@@ -28,12 +28,38 @@ export interface FlightInput { throttle: number; brake: number; yaw: number; pit
 export const noInput = (): FlightInput => ({ throttle: 0, brake: 0, yaw: 0, pitch: 0, special: false });
 
 /** Static collision volumes. Spheres cover rocks, planets, station modules; one elliptic tube for the corridor. */
-export interface Sphere { c: THREE.Vector3; r: number; kind: string; }
+export interface Sphere { c: THREE.Vector3; r: number; kind: string; mark?: number; }
+/**
+ * Uniform spatial hash for collision spheres. Bodies only test spheres in nearby cells; planets/moons (huge radius) sit in
+ * an always-tested list; rotating station parts are 'dyn' (re-positioned at runtime) and also always tested.
+ * query() fills a caller-owned array (no allocations per call).
+ */
+export class SphereGrid {
+  private map = new Map<number, Sphere[]>(); private always: Sphere[] = []; private stamp = 0;
+  constructor(spheres: Sphere[], public cell = 250) {
+    for (const s of spheres) {
+      if (s.r > 300 || s.kind === 'dyn') { this.always.push(s); continue; }
+      const c = this.cell, x0 = Math.floor((s.c.x - s.r) / c), x1 = Math.floor((s.c.x + s.r) / c), y0 = Math.floor((s.c.y - s.r) / c), y1 = Math.floor((s.c.y + s.r) / c), z0 = Math.floor((s.c.z - s.r) / c), z1 = Math.floor((s.c.z + s.r) / c);
+      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) { const k = this.key(x, y, z); let l = this.map.get(k); if (!l) this.map.set(k, (l = [])); l.push(s); }
+    }
+  }
+  private key(x: number, y: number, z: number) { return ((x + 2048) * 4096 + (y + 2048)) * 4096 + (z + 2048); }
+  query(p: THREE.Vector3, radius: number, out: Sphere[]) {
+    out.length = 0; this.stamp++; for (const s of this.always) out.push(s);
+    const c = this.cell, x0 = Math.floor((p.x - radius) / c), x1 = Math.floor((p.x + radius) / c), y0 = Math.floor((p.y - radius) / c), y1 = Math.floor((p.y + radius) / c), z0 = Math.floor((p.z - radius) / c), z1 = Math.floor((p.z + radius) / c);
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) {
+      const l = this.map.get(this.key(x, y, z)); if (!l) continue;
+      for (const s of l) if (s.mark !== this.stamp) { s.mark = this.stamp; out.push(s); }
+    }
+    return out;
+  }
+}
+
 export interface TubeCollider { inside(p: THREE.Vector3, hint: { i: number }): { e: number; n: THREE.Vector3 } | null; inner: number; outer: number; }
 
 export type FlightEvent = { type: 'hit'; severity: number } | { type: 'special' } | { type: 'danger' } | { type: 'beacon'; index: number } | { type: 'finish' };
 
-const _f = new THREE.Vector3(), _u = new THREE.Vector3(), _r = new THREE.Vector3(), _d = new THREE.Vector3(), _q = new THREE.Quaternion(), _e = new THREE.Euler();
+const _f = new THREE.Vector3(), _r = new THREE.Vector3(), _d = new THREE.Vector3(), _q = new THREE.Quaternion(), _e = new THREE.Euler();
 
 export class FlightBody {
   pos = new THREE.Vector3(); vel = new THREE.Vector3(); quat = new THREE.Quaternion();
@@ -52,10 +78,10 @@ export class FlightBody {
   /** effective danger speed (Overdrive raises the limit while it lasts) */
   get danger() { return this.spec.danger * (this.overdrive ? 1.35 : 1); }
 
-  update(dt: number, spheres: Sphere[], tube: TubeCollider | null, buffetSeed: number) {
+  private near: Sphere[] = []; private fwdV = new THREE.Vector3();
+  update(dt: number, grid: SphereGrid, tube: TubeCollider | null, buffetSeed: number) {
     const S = this.spec, inp = this.input;
-    const fwd = _f.set(0, 0, -1).applyQuaternion(this.quat).clone();
-    const up = _u.set(0, 1, 0).applyQuaternion(this.quat).clone();
+    const fwd = this.fwdV.set(0, 0, -1).applyQuaternion(this.quat);
     let v = this.vel.length(); const vf = this.vel.dot(fwd);
     // --- ability (edge triggered)
     this.specialCd = Math.max(0, this.specialCd - dt); this.specialT = Math.max(0, this.specialT - dt); this.hitT = Math.max(0, this.hitT - dt);
@@ -117,11 +143,10 @@ export class FlightBody {
 
     // --- integrate with swept collision (sub-stepped so nothing tunnels at extreme speed)
     const travel = this.vel.length() * dt; const steps = Math.max(1, Math.ceil(travel / (S.radius * 0.7)));
-    const sdt = dt / steps;
+    const sdt = dt / steps; const spheres = grid.query(this.pos, travel + S.radius + 2, this.near);
     for (let i = 0; i < steps; i++) { if (!this.move(sdt, spheres, tube)) break; }
     this.topSpeed = Math.max(this.topSpeed, this.speed);
     this.shake = Math.max(0, this.shake - dt * 1.8);
-    void up;
   }
 
   /** Move one sub-step; returns false after a collision (rest of the frame is spent). */
@@ -164,21 +189,25 @@ export class FlightBody {
 export class FlightPilot {
   skill = 1;
   constructor(skill = 1) { this.skill = skill; }
-  drive(me: FlightBody, target: THREE.Vector3, spheres: Sphere[], rivalGap: number, tight = false) {
+  private want = new THREE.Vector3(); private dir = new THREE.Vector3(); private rel = new THREE.Vector3(); private push = new THREE.Vector3();
+  private mid = new THREE.Vector3(); private local = new THREE.Vector3(); private inv = new THREE.Quaternion(); private near: Sphere[] = [];
+  drive(me: FlightBody, target: THREE.Vector3, grid: SphereGrid, rivalGap: number, tight = false) {
     const S = me.spec, inp = me.input; const v = me.speed;
-    const to = target.clone().sub(me.pos); const dist = to.length(); const want = to.normalize();
-    // obstacle look-ahead along the velocity (or nose when slow)
-    const dir = v > 20 ? me.vel.clone().normalize() : me.forward.clone();
-    const look = 120 + v * 3.2; let best = Infinity; let push: THREE.Vector3 | null = null;
-    for (const s of spheres) {
-      const rel = s.c.clone().sub(me.pos); const t = rel.dot(dir); if (t < 0 || t > look + s.r) continue;
+    const want = this.want.subVectors(target, me.pos); const dist = want.length(); want.normalize();
+    // obstacle look-ahead along the velocity (or nose when slow) — only spheres in grid cells along the segment
+    const dir = v > 20 ? this.dir.copy(me.vel).normalize() : this.dir.set(0, 0, -1).applyQuaternion(me.quat);
+    const look = 120 + v * 3.2; let best = Infinity; let hasPush = false;
+    const reach = Math.min(look, dist) * 0.5; this.mid.copy(me.pos).addScaledVector(dir, reach);
+    for (const s of grid.query(this.mid, reach + 160, this.near)) {
+      const rel = this.rel.subVectors(s.c, me.pos); const t = rel.dot(dir); if (t < 0 || t > look + s.r) continue;
       if (t > dist + s.r) continue; // beyond the target
-      const closest = rel.clone().addScaledVector(dir, -t); const miss = closest.length(); const need = s.r + S.radius + 12 + v * 0.06;
-      if (miss < need && t < best) { best = t; push = closest.lengthSq() > 1e-3 ? closest.normalize().negate() : new THREE.Vector3(0, 1, 0); push.multiplyScalar((need - miss) / need * 2.2); }
+      rel.addScaledVector(dir, -t); const miss = rel.length(); const need = s.r + S.radius + 12 + v * 0.06;
+      if (miss < need && t < best) { best = t; hasPush = true; if (miss > 0.03) this.push.copy(rel).multiplyScalar(-1 / miss); else this.push.set(0, 1, 0); this.push.multiplyScalar((need - miss) / need * 2.2); }
     }
+    const push = hasPush ? this.push : null;
     if (push) want.add(push).normalize();
     // steer: target direction in the ship's local frame
-    const local = want.clone().applyQuaternion(me.quat.clone().invert());
+    const local = this.local.copy(want).applyQuaternion(this.inv.copy(me.quat).invert());
     const ang = Math.acos(Math.max(-1, Math.min(1, -local.z)));
     inp.yaw = Math.max(-1, Math.min(1, local.x * 3.5 + (local.z > 0 && Math.abs(local.x) < 0.2 ? 1 : 0)));
     inp.pitch = Math.max(-1, Math.min(1, local.y * 3.5));

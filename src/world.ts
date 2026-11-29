@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Track, PLANET_RADIUS, SECTION_BOUNDS, rng, Obstacle, CHOKES } from './track';
 import { Forest, bioGround } from './trees';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { pbr, tex } from './texlib';
 import { stripeTexture, glowSprite, chevronTexture, windowTexture } from './textures';
 
@@ -55,6 +56,20 @@ export class World {
   private hazard = pbr('20_Industrial_Hazard_Stripes', [1, 2], { emissiveMapOn: true, emissiveIntensity: 0.6 });
   private gateMats: THREE.MeshStandardMaterial[] = [];
   hemi!: THREE.HemisphereLight; forest!: Forest;
+  /** LIGHT BUDGET: every point light is "virtual" (data only); a fixed pool of POOL real lights is re-pointed at the
+   *  nearest/strongest virtual lights a few times per second. Light count never changes → no shader recompiles,
+   *  and lit materials loop over 4 lights instead of 17 (big GPU win, essential on Quest 2). */
+  vlights: THREE.PointLight[] = []; private pool: THREE.PointLight[] = []; private poolT = 0;
+  addLight(l: THREE.PointLight) { this.vlights.push(l); l.updateMatrixWorld(); }
+  updateLights(cam: THREE.Vector3, dt: number) {
+    this.poolT -= dt; const reassign = this.poolT <= 0; if (reassign) this.poolT = 0.25;
+    if (reassign) {
+      const score = (l: THREE.PointLight) => { const d = l.position.distanceTo(cam); return d > l.distance * 1.5 + 60 ? Infinity : d / Math.max(1, l.distance); };
+      const ranked = this.vlights.map((l) => [score(l), l] as const).filter((x) => x[0] < Infinity).sort((a, b) => a[0] - b[0]);
+      this.pool.forEach((p, i) => { const v = ranked[i]?.[1]; p.userData.src = v || null; });
+    }
+    for (const p of this.pool) { const v = p.userData.src as THREE.PointLight | null; if (v) { p.position.copy(v.position); p.color.copy(v.color); p.intensity = v.intensity; p.distance = v.distance; p.decay = v.decay; } else p.intensity = 0; }
+  }
   /** stars, backdrop dome, sun glow and nebulae: re-centred on the camera every frame (infinitely distant sky) */
   skyGroup = new THREE.Group(); sunDir = new THREE.Vector3(-0.6, 0.35, -0.7).normalize();
   private cpArches: { mesh: THREE.Mesh; mat: THREE.MeshStandardMaterial; base: THREE.Vector3; t: number }[] = [];
@@ -63,6 +78,7 @@ export class World {
 
   constructor(public track: Track, scene: THREE.Scene, quality: 'high' | 'low') {
     scene.add(this.group);
+    for (let i = 0; i < 4; i++) { const p = new THREE.PointLight('#ffffff', 0, 1, 2); this.pool.push(p); this.group.add(p); }
     this.sky(scene, quality);
     this.planet();
     this.orbital();
@@ -72,13 +88,36 @@ export class World {
     this.obstaclesBuild();
     this.orbitalExtras(quality);
     this.industrialExtras();
-    this.biosphereExtras(quality);
+    this.biosphereExtras();
     this.forest = new Forest(track, quality as 'high' | 'low'); this.group.add(this.forest.group);
+    this.cpArches.forEach((a) => (a.mesh.userData.dynamic = true));
+    this.mergeStatic(this.group);
   }
+  /** Draw-call reduction: bake static meshes that share a material (direct children of a static group) into one mesh. */
+  mergeStatic(group: THREE.Object3D, min = 3) {
+    const by = new Map<THREE.Material, THREE.Mesh[]>();
+    for (const o of group.children) {
+      const m = o as THREE.Mesh; if (!m.isMesh || (m as THREE.InstancedMesh).isInstancedMesh || m.userData.dynamic || Array.isArray(m.material) || m.children.length) continue;
+      const l = by.get(m.material as THREE.Material) || []; l.push(m); by.set(m.material as THREE.Material, l);
+    }
+    let removed = 0;
+    for (const [mat, list] of by) {
+      if (list.length < min) continue;
+      const geos: THREE.BufferGeometry[] = [];
+      for (const m of list) { m.updateMatrix(); const g = (m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone()).applyMatrix4(m.matrix); for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k); if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2)); geos.push(g); }
+      const merged = mergeGeometries(geos); if (!merged) continue; geos.forEach((g) => g.dispose());
+      const mesh = new THREE.Mesh(merged, mat); mesh.renderOrder = list[0].renderOrder; group.add(mesh);
+      for (const m of list) { group.remove(m); removed++; }
+    }
+    this.mergedAway = (this.mergedAway || 0) + removed; return removed;
+  }
+  mergedAway = 0;
 
-  update(t: number, raceTime = t) {
+  private um = new THREE.Matrix4(); private ur = new THREE.Matrix4(); private us = new THREE.Matrix4(); private corridorC = new THREE.Vector3(); nearCorridor = true;
+  update(t: number, raceTime = t, cam?: THREE.Vector3) {
+    if (cam) this.nearCorridor = cam.distanceTo(this.corridorC) < 1400; // skip corridor machinery animation when far away
     this.animated.forEach((f) => f(t));
-    const m = new THREE.Matrix4(), r = new THREE.Matrix4(), sc = new THREE.Matrix4();
+    const m = this.um, r = this.ur, sc = this.us;
     for (const sw of this.sweepers) {
       if (!sw.o.alive) continue;
       this.track.matrix(sw.o.s, this.track.obstacleU(sw.o, raceTime), 0, 1, m);
@@ -203,7 +242,7 @@ export class World {
     const copper = new THREE.MeshStandardMaterial({ color: '#b5662f', metalness: 1, roughness: 0.35 });
     this.group.add(new THREE.Mesh(this.offsetTube(s0, s1, 9, 9.5, 0.5), copper), new THREE.Mesh(this.offsetTube(s0, s1, -9, 9.5, 0.5), copper));
     // section point lights (few, for mood)
-    for (let k = 0; k < 4; k++) { const pl = new THREE.PointLight('#ff8a3a', 400, 120, 2); pl.position.copy(T.point(s0 + (s1 - s0) * (k + 0.5) / 4, 0, 6)); this.group.add(pl); }
+    for (let k = 0; k < 4; k++) { const pl = new THREE.PointLight('#ff8a3a', 400, 120, 2); pl.position.copy(T.point(s0 + (s1 - s0) * (k + 0.5) / 4, 0, 6)); this.addLight(pl); }
   }
 
   private offsetTube(s0: number, s1: number, u: number, v: number, r: number) {
@@ -255,7 +294,7 @@ export class World {
     const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     const spores = new THREE.Points(sg, new THREE.PointsMaterial({ color: '#b7ffcf', size: 0.22, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false }));
     this.group.add(spores);
-    const hl = new THREE.PointLight('#9effd8', 300, 150, 2); hl.position.copy(T.point((s0 + s1) / 2, 0, 15)); this.group.add(hl);
+    const hl = new THREE.PointLight('#9effd8', 300, 150, 2); hl.position.copy(T.point((s0 + s1) / 2, 0, 15)); this.addLight(hl);
   }
 
   private trackGuides() {
@@ -357,6 +396,7 @@ export class World {
 
   private industrialExtras() {
     const T = this.track; const L = T.length; const s0 = L * 0.355, s1 = L * 0.645;
+    this.corridorC.copy(T.point(L * 0.5, 0, 0));
     const steel = this.wornMetal;
     const dark = this.techPanels;
     // cross-braced trusses along the walls
@@ -369,7 +409,7 @@ export class World {
     const head = new THREE.InstancedMesh(new THREE.BoxGeometry(3.6, 0.6, 3.6), new THREE.MeshStandardMaterial({ color: '#111', emissive: '#ff6a10', emissiveIntensity: 1.5 }), nP); head.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     const pist = Array.from({ length: nP }, (_, i) => ({ s: s0 + 20 + i * 45, u: (i % 3 - 1) * 6, ph: i * 1.7 }));
     const pm = new THREE.Matrix4();
-    this.animated.push((t) => { pist.forEach((p, i) => { const y = 10.5 - Math.max(0, Math.sin(t * 2 + p.ph)) ** 4 * 2.6; T.matrix(p.s, p.u, y + 3, 1, pm); piston.setMatrixAt(i, pm); T.matrix(p.s, p.u, y, 1, pm); head.setMatrixAt(i, pm); }); piston.instanceMatrix.needsUpdate = head.instanceMatrix.needsUpdate = true; });
+    this.animated.push((t) => { if (!this.nearCorridor) return; pist.forEach((p, i) => { const y = 10.5 - Math.max(0, Math.sin(t * 2 + p.ph)) ** 4 * 2.6; T.matrix(p.s, p.u, y + 3, 1, pm); piston.setMatrixAt(i, pm); T.matrix(p.s, p.u, y, 1, pm); head.setMatrixAt(i, pm); }); piston.instanceMatrix.needsUpdate = head.instanceMatrix.needsUpdate = true; });
     this.group.add(piston, head);
     const fanG = mergeGeoms([0, 1, 2, 3].map((j) => { const b = new THREE.BoxGeometry(0.5, 3.6, 0.15); b.translate(0, 1.8, 0); b.rotateZ(j * Math.PI / 2 + 0.3); return b; }));
     const fans = new THREE.InstancedMesh(fanG, steel, Math.floor((s1 - s0) / 60) * 2); fans.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -377,7 +417,8 @@ export class World {
     fans.count = fanPos.length;
     const fanHousing = new THREE.InstancedMesh(new THREE.TorusGeometry(4, 0.4, 6, 24), dark, fanPos.length);
     fanPos.forEach(([s, side], i) => { T.matrix(s, side * 14.2, 2, 1, m); m.multiply(r.makeRotationY(Math.PI / 2)); fanHousing.setMatrixAt(i, m); });
-    this.animated.push((t) => { fanPos.forEach(([s, side], i) => { T.matrix(s, side * 14.1, 2, 1, m); m.multiply(r.makeRotationY(Math.PI / 2)).multiply(new THREE.Matrix4().makeRotationZ(t * 6 * side)); fans.setMatrixAt(i, m); }); fans.instanceMatrix.needsUpdate = true; });
+    const fz = new THREE.Matrix4();
+    this.animated.push((t) => { if (!this.nearCorridor) return; fanPos.forEach(([s, side], i) => { T.matrix(s, side * 14.1, 2, 1, m); m.multiply(r.makeRotationY(Math.PI / 2)).multiply(fz.makeRotationZ(t * 6 * side)); fans.setMatrixAt(i, m); }); fans.instanceMatrix.needsUpdate = true; });
     this.group.add(fans, fanHousing);
     // warning beacons: blinking lamps with rotating light beams
     const nB = Math.floor((s1 - s0) / 70);
@@ -390,7 +431,7 @@ export class World {
       const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.6, 10, 8), beaconMat); lamp.position.copy(pos); this.group.add(lamp);
       void beamG; void beamMat;
     }
-    const lights: THREE.PointLight[] = []; this.group.traverse((o) => { if ((o as THREE.PointLight).isPointLight && (o as THREE.PointLight).color.getHexString() === 'ff8a3a') lights.push(o as THREE.PointLight); });
+    const lights = this.vlights.filter((l) => l.color.getHexString() === 'ff8a3a');
     const lightsBox = this.group.children.find((o) => (o as THREE.InstancedMesh).isInstancedMesh && ((o as THREE.Mesh).material as THREE.MeshStandardMaterial).emissive?.getHexString() === 'ff7a1f') as THREE.Mesh | undefined;
     const ax = new THREE.Vector3(0, 1, 0);
     this.animated.push((t) => {
@@ -399,7 +440,7 @@ export class World {
       lights.forEach((l, i) => (l.intensity = 320 + Math.sin(t * 2.3 + i * 1.7) * 140));
       if (lightsBox) ((lightsBox.material as THREE.MeshStandardMaterial).emissiveIntensity = 2.2 + Math.sin(t * 4) * 0.8);
     });
-    const red = new THREE.PointLight('#ff2a10', 250, 70, 2); this.group.add(red);
+    const red = new THREE.PointLight('#ff2a10', 250, 70, 2); this.addLight(red);
     this.animated.push((t) => { const i = Math.floor(t / 3) % Math.max(1, nB); red.position.copy(T.point(s0 + 35 + i * 70, 0, 6)); red.intensity = Math.sin(t * 6) > 0 ? 300 : 40; });
     // choke collars: heavy blast-door frames that pinch the corridor
     const collarMat = this.hazard;
@@ -410,9 +451,8 @@ export class World {
     }
   }
 
-  private biosphereExtras(quality: string) {
+  private biosphereExtras() {
     const T = this.track; const L = T.length; const s0 = L * 0.665, s1 = L * 0.995; const R = rng(311);
-    const riverU = (s: number) => -24 + Math.sin(s * 0.012) * 8;
     // terraced hills outside the dome give the passage depth
     const hills = this.terrain(s0 - 60, s1 + 60, 130, bioGround);
     this.group.add(new THREE.Mesh(hills, pbr('14_Moss_Ground', [30, 30], { metalness: 0 })));
@@ -426,7 +466,7 @@ export class World {
       const rad = 9 + R() * 6;
       const dome = new THREE.Mesh(new THREE.SphereGeometry(rad, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), glass); dome.position.copy(base); dome.quaternion.copy(q); this.group.add(dome);
       const band = new THREE.Mesh(new THREE.CylinderGeometry(rad * 0.98, rad * 0.98, 2.2, 32, 1, true), windows); band.position.copy(base); band.quaternion.copy(q); band.translateY(1.4); this.group.add(band);
-      const inner = new THREE.PointLight('#ffcf8a', 120, rad * 3, 2); inner.position.copy(base); inner.quaternion.copy(q); inner.translateY(rad * 0.5); this.group.add(inner);
+      const inner = new THREE.PointLight('#ffcf8a', 120, rad * 3, 2); inner.position.copy(base); inner.quaternion.copy(q); inner.translateY(rad * 0.5); this.addLight(inner);
       if (j % 2 === 0) {
         const h = 40 + R() * 30; const tower = new THREE.Mesh(new THREE.CylinderGeometry(3.5, 4.5, h, 12, 1, true), glass); tower.position.copy(base); tower.quaternion.copy(q); tower.translateX(side * (rad + 8)); tower.translateY(h / 2); this.group.add(tower);
         for (let f = 4; f < h; f += 5) { const floor = new THREE.Mesh(new THREE.TorusGeometry(3.7, 0.12, 4, 20), f % 10 ? frameMat : windows); floor.position.copy(tower.position); floor.quaternion.copy(q); floor.translateY(f - h / 2); floor.rotateX(Math.PI / 2); this.group.add(floor); }

@@ -1,0 +1,39 @@
+# Debug & performance scan (2026-11-29)
+
+Measured with `tests/profile.cjs` (per-subsystem CPU ms/frame, draw calls, triangles) and `tests/heap-sample.cjs`
+(Chrome sampling heap profiler over 60 free-flight frames). Headless software GL: absolute GPU times are meaningless,
+CPU times / counts / allocations are what these numbers show.
+
+## Results (Free Flight, Nomade)
+
+| Metric | Before | After |
+|---|---|---|
+| Point lights evaluated per lit pixel | 17 | 4 (pooled) |
+| Draw calls — open space at start | 411 | 199 |
+| Draw calls — asteroid field | 392 | 186 |
+| Allocated per 60 frames (heap sampler) | 49.5 MB | 11.5 MB (−77 %) |
+| Material version bumps / shader-program re-checks per frame | 19 materials ×2 | 0 |
+| Physics + AI CPU per frame (start area) | 1.15 ms | 0.34 ms |
+| HUD CPU per frame | 2.3 ms | 0.4 ms |
+| 404s at startup | 4 | 0 |
+
+## Fixes
+- **Two-pass transparent DoubleSide materials** (three.js re-flags `needsUpdate` twice per frame for each): `forceSinglePass` on all of them (`optimizeMaterials`, VR cockpit glass too). Biggest allocation source; also halves those draws.
+- **Light pool**: all point lights are virtual; 4 real lights follow the nearest/strongest ones (`World.updateLights`). Constant light count → no recompiles.
+- **Static mesh merging** per shared material (`World.mergeStatic`), including the structures' local groups (rotating station stays valid).
+- **Collision/AI spatial hash** (`SphereGrid`): bodies and the AI look-ahead test nearby cells only; AI look-ahead rewritten allocation-free. Flight sim results are bit-identical to before.
+- Allocation-free `Track.matrix`, ship/trail/particle placement, ship contact; trail ring buffer reuses vectors.
+- HUD: markers per frame, text/gauge at 15 Hz, DOM writes only on change.
+- Corridor machinery animations pause when the camera is >1.4 km away.
+- Optional ship GLBs are listed in `assets/ships/available.json` instead of probed (removed 4 × 404).
+
+## Bugs found
+- Ark interior biosphere floor was never added (a mid-line `//` comment swallowed the code).
+- `startRace()` relied on the caller to set race mode; scripted/test entry showed the flight HUD in a race.
+- VR (fixed earlier in this pass): controller ray used last frame's rig matrix at speed; grabbed controls measured in their own rotating frame.
+- Dead code removed (`tsc --noUnusedLocals --noUnusedParameters` is clean).
+
+## Remaining (not changed)
+- ~200 draw calls / ~400–470k triangles in open space: fine on desktop, likely heavy for Quest 2 — next candidates are forest/asteroid LOD triangle budgets in VR and KTX2 textures (no encoder available here).
+- Remaining per-frame allocation is mostly three.js uniform uploads (`setValueM4/V3f`), proportional to draw calls.
+- No real-device measurement yet (Quest 2 frame timing must be checked on hardware).
