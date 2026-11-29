@@ -21,11 +21,11 @@ export class FlightWorld {
   group = new THREE.Group(); spheres: Sphere[] = []; grid!: SphereGrid; beacons: Beacon[] = []; tube: TubeCollider;
   introPath: THREE.CatmullRomCurve3; landmarks: { name: string; pos: THREE.Vector3 }[] = [];
   private anim: ((t: number) => void)[] = [];
-  dust: THREE.Points; private dustPos: Float32Array; private dustN = 1800;
+  dust: THREE.Points; private dustPos: Float32Array; private dustN: number;
 
   constructor(private track: Track, scene: THREE.Scene, quality: 'high' | 'low', private addLight: (l: THREE.PointLight) => void = () => {}) {
     scene.add(this.group); this.group.visible = false;
-    const q = quality === 'high' ? 1 : 0.55;
+    const q = quality === 'high' ? 1 : 0.55; this.dustN = quality === 'high' ? 900 : 450;
     this.planetColliders();
     this.ringStation(V(6200, 900, 5200));
     this.refinery(V(-2600, 700, -3800));
@@ -55,8 +55,8 @@ export class FlightWorld {
       if (d > H) d -= 2 * H; else if (d < -H) d += 2 * H; p[i * 3 + k] = c + d;
     }
     this.dust.geometry.attributes.position.needsUpdate = true;
-    (this.dust.material as THREE.PointsMaterial).opacity = 0.25 + Math.min(0.6, speed / 600);
-    (this.dust.material as THREE.PointsMaterial).size = 0.5 + Math.min(1.2, speed / 400);
+    (this.dust.material as THREE.PointsMaterial).opacity = 0.12 + Math.min(0.3, speed / 1200);
+    (this.dust.material as THREE.PointsMaterial).size = 0.35 + Math.min(0.45, speed / 900);
   }
 
   // ---------------------------------------------------------------- colliders for the existing world
@@ -154,10 +154,10 @@ export class FlightWorld {
   private iceMoon(c: THREE.Vector3, r: number, belt: number) {
     this.landmarks.push({ name: 'Ice Moon', pos: c });
     const P = (m: string) => tex('21_Planet_Surface', m, [2, 1]);
-    const moon = new THREE.Mesh(new THREE.SphereGeometry(r, 64, 48), new THREE.MeshStandardMaterial({ map: P('Albedo'), normalMap: P('Normal'), roughnessMap: P('Roughness'), color: '#cfe2ff', roughness: 1, metalness: 0 }));
+    const moon = new THREE.Mesh(new THREE.SphereGeometry(r, 64, 48), new THREE.MeshStandardMaterial({ map: P('Albedo'), normalMap: P('Normal'), roughnessMap: P('Roughness'), color: '#ffffff', emissive: '#1a2a3a', emissiveIntensity: 0.6, roughness: 0.95, metalness: 0 }));
     moon.position.copy(c); this.group.add(moon); this.anim.push((t) => { moon.rotation.y = t * 0.01; });
     this.spheres.push({ c, r: r * 1.01, kind: 'planet' });
-    this.group.add(this.atmosphere(c, r * 1.07, '#9fd8ff', 2.5));
+    this.group.add(this.atmosphere(c, r * 1.05, '#9fd8ff', 3.5, 0.55));
     const R = rng(5); const mat = pbr('12_Asteroid_Rock', [1, 1], { metalness: 0, flatShading: true, color: '#c8d6e8' });
     const im = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), mat, belt); const m = new THREE.Matrix4();
     for (let i = 0; i < belt; i++) {
@@ -181,7 +181,7 @@ export class FlightWorld {
     });
     const g = new THREE.Mesh(new THREE.SphereGeometry(r, 96, 64), mat); g.position.copy(c); g.rotation.z = 0.35; this.group.add(g);
     this.anim.push((t) => { mat.uniforms.t.value = t; g.rotation.y = t * 0.003; });
-    this.group.add(this.atmosphere(c, r * 1.04, '#ffcf9a', 3));
+    this.group.add(this.atmosphere(c, r * 1.04, '#ffcf9a', 3, 0.7));
     const ringMat = new THREE.ShaderMaterial({ transparent: true, side: THREE.DoubleSide, depthWrite: false, fog: false,
       vertexShader: 'varying vec2 vP; void main(){ vP = position.xy; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }',
       fragmentShader: `varying vec2 vP; void main(){ float d = length(vP); float x = (d - ${(r * 1.4).toFixed(1)}) / ${(r * 1.0).toFixed(1)};
@@ -199,11 +199,11 @@ export class FlightWorld {
     this.anim.push((t) => { beam.rotation.z = t * 0.6; beam.rotation.x = 0.5; core.material.opacity = 0.7 + Math.sin(t * 9) * 0.3; });
   }
 
-  private atmosphere(c: THREE.Vector3, r: number, color: string, power: number) {
+  private atmosphere(c: THREE.Vector3, r: number, color: string, power: number, alpha = 1) {
     const m = new THREE.Mesh(new THREE.SphereGeometry(r, 64, 48), new THREE.ShaderMaterial({
       transparent: true, blending: THREE.AdditiveBlending, side: THREE.BackSide, depthWrite: false, fog: false, uniforms: { c: { value: new THREE.Color(color) } },
       vertexShader: 'varying vec3 n; varying vec3 v; void main(){ vec4 mv = modelViewMatrix*vec4(position,1.); n = normalize(normalMatrix*normal); v = normalize(-mv.xyz); gl_Position = projectionMatrix*mv; }',
-      fragmentShader: `uniform vec3 c; varying vec3 n; varying vec3 v; void main(){ float f = pow(1.0 - abs(dot(n, v)), ${power.toFixed(1)}); gl_FragColor = vec4(c, f); }` }));
+      fragmentShader: `uniform vec3 c; varying vec3 n; varying vec3 v; void main(){ float f = pow(1.0 - abs(dot(n, v)), ${power.toFixed(1)}); gl_FragColor = vec4(c, f * ${alpha.toFixed(2)}); }` }));
     m.position.copy(c); return m;
   }
 

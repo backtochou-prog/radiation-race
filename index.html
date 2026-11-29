@@ -24,6 +24,7 @@
   <section id="settings" class="screen panel hidden">
     <h2>Settings</h2>
     <label>Camera <select id="set-camera"><option value="chase">Third person</option><option value="cockpit">Cockpit</option></select></label>
+    <label>Nav assist (steers toward the beacon when the stick is idle) <select id="set-assist"><option value="1">On</option><option value="0">Off</option></select></label>
     <label>Forest season <select id="set-season"><option>Spring</option><option>Summer</option><option>Autumn</option><option>Winter</option></select></label>
     <label>Graphics <select id="set-quality"><option value="high">High (bloom)</option><option value="low">Performance</option></select></label>
     <label>Master volume <input id="set-volume" type="range" min="0" max="1" step="0.05" /></label>
@@ -70,7 +71,7 @@
     <div id="f-rival" class="frival"></div>
     <div id="f-danger" class="fdanger"></div>
     <div id="h-flash2" class="flash"></div>
-    <div id="f-mark" class="fmark"><i></i><span></span></div>
+    <div id="f-mark" class="fmark"><i></i><span></span><em>TURN AROUND</em></div>
     <div id="f-rmark" class="fmark rival"><i></i><span></span></div>
     <div class="fdash">
       <div class="fgauge"><canvas id="f-gauge" width="200" height="200"></canvas><div class="fread"><b id="f-speed">0</b><small>M/S</small><em id="f-state" class="fstate coast">COAST</em></div></div>

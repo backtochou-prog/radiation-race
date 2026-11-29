@@ -37,3 +37,11 @@ CPU times / counts / allocations are what these numbers show.
 - ~200 draw calls / ~400–470k triangles in open space: fine on desktop, likely heavy for Quest 2 — next candidates are forest/asteroid LOD triangle budgets in VR and KTX2 textures (no encoder available here).
 - Remaining per-frame allocation is mostly three.js uniform uploads (`setValueM4/V3f`), proportional to draw calls.
 - No real-device measurement yet (Quest 2 frame timing must be checked on hardware).
+
+## Phone recording fixes (2026-11-29, Pixel-class phone, Ark, Free Flight)
+- Exhaust ribbons were sampled per frame → 50–90 m beams at 300+ m/s (huge overdraw, ugly white columns at overspeed). Trails now have a world-space length cap (Ark 11 m, Nomade 8 m, +60 % at speed).
+- Speed dust was a "snowstorm": half the particles, ~½ size, ~½ opacity. Sky backdrop emissive layer toned down and tiled less (blotchy grain).
+- Ice moon/planets looked like soap bubbles: brighter lit ice moon, weaker atmosphere rims.
+- Missing a beacon at speed was hard to recover from: off-screen target behind you now pins to the left/right edge with a pulsing TURN AROUND, markers stay clear of the top HUD, and **Nav assist** (Settings; on by default for touch) gently steers toward the next beacon while the stick is idle (recovers 162° → 33° in 8 s at 330 m/s in the test).
+- Phone HUD: speed gauge moved top-left; throttle/ability bars hidden on touch (pedals + ABILITY button show them) so nothing sits over the ship.
+- Performance on Performance quality: 2 pooled point lights (was 4), half the exhaust particles, and **dynamic resolution** (pixel ratio drops in steps to 0.6× when frames run slower than 40 fps, recovers above 55 fps).

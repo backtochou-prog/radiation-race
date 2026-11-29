@@ -78,7 +78,7 @@ export class World {
 
   constructor(public track: Track, scene: THREE.Scene, quality: 'high' | 'low') {
     scene.add(this.group);
-    for (let i = 0; i < 4; i++) { const p = new THREE.PointLight('#ffffff', 0, 1, 2); this.pool.push(p); this.group.add(p); }
+    for (let i = 0; i < (quality === 'high' ? 4 : 2); i++) { const p = new THREE.PointLight('#ffffff', 0, 1, 2); this.pool.push(p); this.group.add(p); }
     this.sky(scene, quality);
     this.planet();
     this.orbital();
@@ -151,8 +151,8 @@ export class World {
     const stars = new THREE.Points(g, new THREE.PointsMaterial({ size: 2.2, sizeAttenuation: false, vertexColors: true, fog: false }));
     // 22 Space Backdrop: albedo dome + additive emissive layer behind the star points
     const skyG = new THREE.SphereGeometry(4600, 48, 24);
-    const sky = new THREE.Mesh(skyG, new THREE.MeshBasicMaterial({ map: tex('22_Space_Backdrop', 'Albedo', [6, 3]), side: THREE.BackSide, fog: false, depthWrite: false }));
-    const skyGlow = new THREE.Mesh(skyG, new THREE.MeshBasicMaterial({ map: tex('22_Space_Backdrop', 'Emissive', [6, 3]), side: THREE.BackSide, fog: false, depthWrite: false, transparent: true, blending: THREE.AdditiveBlending }));
+    const sky = new THREE.Mesh(skyG, new THREE.MeshBasicMaterial({ map: tex('22_Space_Backdrop', 'Albedo', [3, 2]), side: THREE.BackSide, fog: false, depthWrite: false }));
+    const skyGlow = new THREE.Mesh(skyG, new THREE.MeshBasicMaterial({ map: tex('22_Space_Backdrop', 'Emissive', [3, 2]), side: THREE.BackSide, fog: false, depthWrite: false, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending }));
     sky.renderOrder = skyGlow.renderOrder = -10; sky.frustumCulled = skyGlow.frustumCulled = false;
     this.skyGroup.add(sky, skyGlow, stars); this.group.add(this.skyGroup);
     // distant star + lighting

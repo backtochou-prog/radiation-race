@@ -107,6 +107,7 @@ class Game {
     const cam = $<HTMLSelectElement>('#set-camera'), q = $<HTMLSelectElement>('#set-quality'), vol = $<HTMLInputElement>('#set-volume');
     const sfxV = $<HTMLInputElement>('#set-sfx'), ambV = $<HTMLInputElement>('#set-amb');
     cam.value = S.camera; q.value = S.quality; vol.value = String(S.volume); sfxV.value = String(S.sfxVolume); ambV.value = String(S.ambientVolume);
+    const assistSel = $<HTMLSelectElement>('#set-assist'); assistSel.value = S.navAssist ? '1' : '0'; assistSel.onchange = () => { S.navAssist = assistSel.value === '1'; store.save(); };
     const seasonSel = $<HTMLSelectElement>('#set-season'); seasonSel.value = S.season;
     seasonSel.onchange = () => { S.season = seasonSel.value as Season; setSeason(S.season); store.save(); };
     sfxV.oninput = () => { S.sfxVolume = +sfxV.value; this.sfx.setVolume('sfx', S.sfxVolume); store.save(); this.sfx.tone(520, 0.08); };
@@ -127,6 +128,15 @@ class Game {
   vrPerf(on: boolean) {
     const f = this.world.forest; f.hiDist = on ? 45 : store.data.settings.quality === 'high' ? 120 : 70; f.farDist = on ? 450 : store.data.settings.quality === 'high' ? 900 : 600;
     this.smoke.points.visible = !on || true; this.renderer.setPixelRatio(on ? 1 : Math.min(devicePixelRatio, matchMedia('(pointer:coarse)').matches ? 1.25 : 1.75));
+  }
+  /** Dynamic resolution: if frames run slow for ~1.5 s drop the pixel ratio a step (min 0.6); recover when there is headroom. */
+  private frameEma = 1 / 60; private resT = 0; private prScale = 1;
+  dynamicResolution(dt: number) {
+    if (this.renderer.xr.isPresenting) return;
+    this.frameEma += (dt - this.frameEma) * 0.05; this.resT += dt; if (this.resT < 1.5) return; this.resT = 0;
+    const base = Math.min(devicePixelRatio, matchMedia('(pointer:coarse)').matches ? 1.25 : 1.75); let k = this.prScale;
+    if (this.frameEma > 1 / 40) k = Math.max(0.6 / base, k - 0.15); else if (this.frameEma < 1 / 55) k = Math.min(1, k + 0.1);
+    if (k !== this.prScale) { this.prScale = k; this.renderer.setPixelRatio(base * k); this.composer.setPixelRatio?.(base * k); }
   }
   orient: () => void = () => {};
   pick(id: ShipId) { this.chosen = id; document.querySelectorAll('.card').forEach((c) => c.classList.toggle('sel', (c as HTMLElement).dataset.ship === id)); this.sfx.blip(id === 'ark' ? 300 : 520, 0.1); }
@@ -414,7 +424,7 @@ class Game {
   frame() {
     const dt = Math.min(0.05, this.clock.getDelta()); this.t += dt; const t = this.t;
     if (this.mode === 'flight' && this.flight.active && this.state !== 'select' && this.state !== 'menu' && this.state !== 'settings') {
-      this.flight.frame(dt, t);
+      this.flight.frame(dt, t); this.dynamicResolution(dt);
       if (this.flashT > 0 && (this.flashT -= dt) <= 0) $('#h-flash2').classList.remove('show');
       this.renderPass.scene = this.scene; this.renderPass.camera = this.camera; this.renderer.info.reset();
       // WebXR: no post-processing (composer can't render stereo; also too costly on Quest 2)

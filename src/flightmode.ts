@@ -124,7 +124,7 @@ export class FlightMode {
     // player input: manual, blended with the guide during the handover window
     const w = this.g.state === 'intro' ? smooth((this.introT - INTRO.hand0) / (INTRO.hand1 - INTRO.hand0)) : 1;
     const kb = this.g.input.readFlight(dt); const vrIn = this.g.vr?.readFlight() ?? null;
-    const manual: FlightInput = this.autopilot || p.finished ? noInput() : vrIn ? { throttle: Math.max(vrIn.throttle, kb.throttle), brake: Math.max(vrIn.brake, kb.brake), yaw: THREE.MathUtils.clamp(vrIn.yaw + kb.yaw, -1, 1), pitch: THREE.MathUtils.clamp(vrIn.pitch + kb.pitch, -1, 1), special: vrIn.special || kb.special } : kb;
+    const manual: FlightInput = this.autopilot || p.finished ? noInput() : this.assist(p, vrIn ? { throttle: Math.max(vrIn.throttle, kb.throttle), brake: Math.max(vrIn.brake, kb.brake), yaw: THREE.MathUtils.clamp(vrIn.yaw + kb.yaw, -1, 1), pitch: THREE.MathUtils.clamp(vrIn.pitch + kb.pitch, -1, 1), special: vrIn.special || kb.special } : kb);
     if (this.autopilot || p.finished || w < 1) {
       this.helper.drive(p, target(p), F.grid, 0, this.inTunnel(p)); const a = p.input; const b = this.autopilot || p.finished ? a : manual;
       const k = this.autopilot || p.finished ? 0 : w;
@@ -162,6 +162,13 @@ export class FlightMode {
       if (along < -15 && lateral > bc.radius * 0.6) return bc.pos.clone().addScaledVector(bc.normal, -Math.min(260, Math.max(70, -along * 0.6)));
     }
     return bc.pos;
+  }
+  /** Nav assist (default on for touch): when the stick is idle, gently steer toward the next beacon so a missed beacon is recoverable. */
+  private assistPilot = new FlightPilot(1); private assistIn: FlightInput = noInput();
+  private assist(p: FlightBody, inp: FlightInput) {
+    if (!store.data.settings.navAssist || Math.abs(inp.yaw) > 0.05 || Math.abs(inp.pitch) > 0.05) return inp;
+    const save = p.input; p.input = this.assistIn; this.assistPilot.drive(p, this.navTarget(p), this.fw.grid, 0, this.inTunnel(p)); p.input = save;
+    return { ...inp, yaw: this.assistIn.yaw * 0.45, pitch: this.assistIn.pitch * 0.45 };
   }
   private inTunnel(b: FlightBody) { const hit = this.fw.tube.inside(b.pos, b.tubeHint); return !!hit && hit.e < 1.05; }
 
@@ -209,9 +216,9 @@ export class FlightMode {
     this.g.trails[b.id].forEach((tr, i) => {
       const lp = this.tv3.set(offs[i][0], 0, offs[i][1]).applyMatrix4(m.root.matrix);
       if (tr.last && tr.last.distanceTo(lp) > 60) tr.reset();
-      tr.color.set(fc); tr.intensity = Math.min(1, 0.2 + b.input.throttle * 0.4 + over * 0.4); tr.width = (b.id === 'ark' ? 0.5 : 0.18) * (1 + Math.min(1.5, over)); tr.push(lp, right);
+      tr.color.set(fc); tr.intensity = Math.min(0.85, 0.2 + b.input.throttle * 0.35 + Math.min(1, over) * 0.3); tr.width = (b.id === 'ark' ? 0.45 : 0.16) * (1 + Math.min(0.5, over * 0.5)); tr.maxLen = (b.id === 'ark' ? 11 : 8) * (1 + Math.min(0.6, v / 800)); tr.push(lp, right);
     });
-    const rate = Math.round((b.input.throttle ? 3 : 0.6) * (1 + Math.min(2, over)) * dt * 60);
+    const rate = Math.round((b.input.throttle ? 3 : 0.6) * (1 + Math.min(1, over)) * dt * 60 * (this.g.quality === 'low' ? 0.5 : 1));
     const col = this.tc.set(fc).multiplyScalar(b.id === 'ark' ? 0.35 : 0.8);
     for (let j = 0; j < rate; j++) {
       const o = offs[j % 2]; const pp = this.tv3.set(o[0], 0, o[1] + 0.5).applyMatrix4(m.root.matrix);
@@ -294,9 +301,12 @@ export class FlightMode {
   }
   private marker(el: HTMLElement, world: THREE.Vector3, text: string) {
     const v = world.clone().project(this.g.camera); const behind = v.z > 1;
-    let x = v.x, y = v.y; if (behind) { x = -x; y = -y; }
-    const off = behind || Math.abs(x) > 0.92 || Math.abs(y) > 0.85;
-    if (off) { const k = Math.max(Math.abs(x) / 0.92, Math.abs(y) / 0.85); x /= k; y /= k; }
+    let x = v.x, y = v.y;
+    // behind the camera: pin to the left/right edge on the side to turn toward (not an ambiguous top/bottom corner)
+    if (behind) { const l = world.clone().applyMatrix4(this.g.camera.matrixWorldInverse); x = l.x >= 0 ? 1 : -1; y = THREE.MathUtils.clamp(l.y / Math.max(1, Math.abs(l.z)), -0.5, 0.5); }
+    el.classList.toggle('behind', behind);
+    const off = behind || Math.abs(x) > 0.92 || y > 0.55 || y < -0.85; // keep clear of the top HUD panels
+    if (off) { const k = Math.max(Math.abs(x) / 0.92, y > 0 ? y / 0.55 : -y / 0.85, 1e-6); x /= k; y /= k; }
     el.style.left = ((x + 1) / 2) * innerWidth + 'px'; el.style.top = ((1 - y) / 2) * innerHeight + 'px';
     el.classList.toggle('edge', off); el.style.setProperty('--rot', Math.atan2(-y, x) + 'rad');
     const lbl = el.querySelector('span'); if (lbl) lbl.textContent = text;

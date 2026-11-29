@@ -56,6 +56,8 @@ export class Particles {
 export class Trail {
   mesh: THREE.Mesh; private pts: THREE.Vector3[] = []; private pos: Float32Array; private col: Float32Array; private n: number;
   width = 0.6; color = new THREE.Color('#ff7a1f'); intensity = 1;
+  /** max ribbon length in world units (frame-count trails stretched into 50–90 m beams at speed) */
+  maxLen = Infinity;
   constructor(scene: THREE.Scene, n = 48) {
     this.n = n; this.pos = new Float32Array(n * 2 * 3); this.col = new Float32Array(n * 2 * 3);
     const idx: number[] = []; for (let i = 0; i < n - 1; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
@@ -67,11 +69,13 @@ export class Trail {
   reset() { this.pts.length = 0; this.col.fill(0); this.mesh.geometry.attributes.color.needsUpdate = true; }
   push(p: THREE.Vector3, side: THREE.Vector3) {
     const reuse = this.pts.length >= this.n ? this.pts.pop()! : new THREE.Vector3(); this.pts.unshift(reuse.copy(p)); // ring reuse: no per-frame allocation
+    let acc = 0, live = this.pts.length;
+    for (let i = 1; i < this.pts.length; i++) { acc += this.pts[i].distanceTo(this.pts[i - 1]); if (acc > this.maxLen) { live = i; break; } }
     for (let i = 0; i < this.n; i++) {
-      const q = this.pts[Math.min(i, this.pts.length - 1)]; const f = 1 - i / (this.n - 1);
+      const q = this.pts[Math.min(i, live - 1)]; const f = 1 - i / (this.n - 1);
       const w = this.width * (0.3 + 0.7 * f);
       this.pos.set([q.x - side.x * w, q.y - side.y * w, q.z - side.z * w, q.x + side.x * w, q.y + side.y * w, q.z + side.z * w], i * 6);
-      const k = i < this.pts.length ? f * f * f * this.intensity : 0;
+      const k = i < live ? f * f * f * this.intensity : 0;
       this.col.set([this.color.r * k, this.color.g * k, this.color.b * k, this.color.r * k, this.color.g * k, this.color.b * k], i * 6);
     }
     this.mesh.geometry.attributes.position.needsUpdate = true; this.mesh.geometry.attributes.color.needsUpdate = true;

@@ -155,3 +155,11 @@ body.touch #fhud .ftop .chip.wide b { font-size: 11px; }
 @media (max-width: 760px) { .fgauge { transform: scale(.8); transform-origin: bottom left; } }
 
 .vrb:disabled { opacity: .45; cursor: default; }
+
+.fmark em { display: none; font-style: normal; font-size: 11px; letter-spacing: .25em; color: #c9ff5a; margin-top: 4px; text-shadow: 0 0 8px rgba(0,0,0,.8); }
+.fmark.behind em { display: block; animation: pulse 1s infinite; }
+.fmark.rival em { display: none !important; }
+/* phone flight HUD: pedals already show throttle, ABILITY button shows the ability → keep only the gauge, out of the exhaust's way */
+body.touch #fhud .fthr, body.touch #fhud .fab { display: none; }
+body.touch #fhud .fdash { left: 6px; top: 58px; bottom: auto; transform: scale(.55); transform-origin: top left; }
+body.touch #fhud .frival { top: 58px; font-size: 10px; }
