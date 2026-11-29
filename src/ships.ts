@@ -28,10 +28,10 @@ export const SHIPS: Record<ShipId, ShipStats> = {
     bars: { speed: 0.92, accel: 0.45, handling: 0.4, armour: 0.95 },
   },
   nomade: {
-    id: 'nomade', name: 'THE NOMADE', tagline: 'Modular explorer. Light, twitchy, merciless in the corners.',
+    id: 'nomade', name: 'THE NOMADE', tagline: 'Light explorer: agile, fast acceleration, twin pod engines. Merciless in the corners.',
     maxSpeed: 91, accel: 32, brake: 48, turn: 84, grip: 3.4, drift: 0.65, mass: 1.0, boostMul: 1.28, boostDrain: 30, radius: 2.2,
     special: 'OVERDRIVE', specialDesc: 'Engines past redline: violent speed surge', specialCooldown: 11, specialDuration: 2.6,
-    camBack: 11, camUp: 4, cockpit: new THREE.Vector3(0, 0.75, -1.9),
+    camBack: 11.5, camUp: 4, cockpit: new THREE.Vector3(0, 0.7, -1.5),
     steerResponse: 9, boostRamp: 4.5, boostKick: 1.5, accelCurve: 2.6, coastDrag: 7,
     highSpeedLoss: 0.18, driftTurn: 0.95, driftGrip: 0.35, bankMax: 0.7, bankRate: 7,
     trail: { color: '#7fd8ff', boost: '#e8f8ff', size: 0.45, rate: 2 },
@@ -153,50 +153,107 @@ export function buildArk(): ShipModel {
   return { root, flames, shield, sprites };
 }
 
+/** Worn white/red livery with chipped paint, panel seams and the gold eagle emblem (per the Nomade blueprint). */
+let liveryTex: THREE.CanvasTexture | null = null;
+function livery() {
+  if (liveryTex) return liveryTex;
+  const c = document.createElement('canvas'); c.width = c.height = 1024; const g = c.getContext('2d')!;
+  let seed = 77; const R = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  g.fillStyle = '#d9d2c4'; g.fillRect(0, 0, 1024, 1024);
+  for (let i = 0; i < 3000; i++) { g.fillStyle = `rgba(${R() < 0.5 ? '120,110,95' : '255,250,240'},${R() * 0.08})`; g.fillRect(R() * 1024, R() * 1024, 2 + R() * 14, 2 + R() * 14); }
+  // red livery bands (diagonal blocks like the blueprint hull)
+  g.fillStyle = '#9e2a22';
+  g.beginPath(); g.moveTo(0, 380); g.lineTo(1024, 250); g.lineTo(1024, 470); g.lineTo(0, 600); g.fill();
+  g.beginPath(); g.moveTo(560, 1024); g.lineTo(820, 700); g.lineTo(1024, 700); g.lineTo(1024, 1024); g.fill();
+  // gold eagle emblem (stylised spread wings)
+  const eagle = (x: number, y: number, k: number) => { g.save(); g.translate(x, y); g.scale(k, k); g.fillStyle = 'rgba(232,196,120,0.85)';
+    g.beginPath(); g.moveTo(0, -20); g.lineTo(10, 0); g.lineTo(60, -30); g.lineTo(40, 5); g.lineTo(70, 0); g.lineTo(30, 25); g.lineTo(8, 22); g.lineTo(0, 50); g.lineTo(-8, 22); g.lineTo(-30, 25); g.lineTo(-70, 0); g.lineTo(-40, 5); g.lineTo(-60, -30); g.lineTo(-10, 0); g.closePath(); g.fill(); g.restore(); };
+  eagle(520, 420, 1.3); eagle(880, 860, 0.9);
+  // panel seams
+  g.strokeStyle = 'rgba(40,32,28,0.55)'; g.lineWidth = 3;
+  for (let i = 0; i <= 8; i++) { g.beginPath(); g.moveTo(i * 128 + (R() - 0.5) * 20, 0); g.lineTo(i * 128 + (R() - 0.5) * 20, 1024); g.stroke(); }
+  for (let i = 0; i <= 6; i++) { g.beginPath(); g.moveTo(0, i * 170); g.lineTo(1024, i * 170 + (R() - 0.5) * 40); g.stroke(); }
+  // chipped paint & grime (dark metal showing through), streaks
+  for (let i = 0; i < 260; i++) { const x = R() * 1024, y = R() * 1024, r = 2 + R() * 16; g.fillStyle = `rgba(${R() < 0.3 ? '110,60,30' : '45,40,38'},${0.5 + R() * 0.5})`;
+    g.beginPath(); for (let k = 0; k < 7; k++) { const a = (k / 7) * 6.28; const rr = r * (0.5 + R()); k ? g.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr) : g.moveTo(x + rr, y); } g.fill(); }
+  for (let i = 0; i < 120; i++) { g.fillStyle = 'rgba(60,45,35,0.12)'; g.fillRect(R() * 1024, R() * 1024, 2, 20 + R() * 80); }
+  // stencil-like hull markings
+  g.fillStyle = 'rgba(30,30,30,0.7)'; for (let i = 0; i < 6; i++) g.fillRect(140 + i * 26, 700, 16, 34);
+  liveryTex = new THREE.CanvasTexture(c); liveryTex.colorSpace = THREE.SRGBColorSpace; liveryTex.wrapS = liveryTex.wrapT = THREE.RepeatWrapping; liveryTex.anisotropy = 8;
+  return liveryTex;
+}
+
+/** Loft a chamfered-octagon hull through sections [z, halfWidth, halfHeight, yOffset]. */
+function loft(sections: [number, number, number, number][], chamfer = 0.35) {
+  const prof = (w: number, h: number) => { const c = Math.min(w, h) * chamfer; return [[w, h - c], [w - c, h], [-w + c, h], [-w, h - c], [-w, -h + c], [-w + c, -h], [w - c, -h], [w, -h + c]] as [number, number][]; };
+  const pos: number[] = [], uv: number[] = [], idx: number[] = []; const N = 8;
+  sections.forEach(([z, w, h, y], i) => { prof(w, h).concat([prof(w, h)[0]]).forEach(([x, yy], j) => { pos.push(x, yy + y, z); uv.push(j / N, i / (sections.length - 1)); }); });
+  for (let i = 0; i < sections.length - 1; i++) for (let j = 0; j < N; j++) { const a = i * (N + 1) + j, b2 = a + N + 1; idx.push(a, b2, a + 1, b2, b2 + 1, a + 1); }
+  // caps
+  const capIdx = (i: number, flip: boolean) => { const base = pos.length / 3; const [z, , , y] = sections[i]; pos.push(0, y, z); uv.push(0.5, 0.5); for (let j = 0; j < N; j++) { const a = i * (N + 1) + j; flip ? idx.push(base, a + 1, a) : idx.push(base, a, a + 1); } };
+  capIdx(0, true); capIdx(sections.length - 1, false);
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals(); return g;
+}
+
+/** THE NOMADE — light explorer (per blueprint): long angular hull with a beak nose, glazed cockpit, worn white/red livery,
+ *  exposed mechanical midsection (gold pistons, pipes, cargo crate), twin pod engines with cyan cores, swept rear wings. */
 export function buildNomade(): ShipModel {
-  const root = new THREE.Group(); const flames: THREE.Mesh[] = [];
-  const plate = pbr('04_Nomade_Hull', [2, 2]);                 // hull plating
-  const dark = pbr('05_Nomade_Ceramic_Composite', [2, 2]);     // fins, tail, starboard pod
-  const steel = pbr('06_Engine_Nacelle_Metal', [1, 2]);        // nacelles, struts, bands, antenna
-  const sprites: THREE.Sprite[] = [];
+  const root = new THREE.Group(); const flames: THREE.Mesh[] = []; const sprites: THREE.Sprite[] = [];
+  // livery albedo painted in code; surface relief from the library's 04 Nomade Hull normal/roughness/AO
+  const paint = new THREE.MeshStandardMaterial({ map: livery(), normalMap: tex('04_Nomade_Hull', 'Normal', [2, 2]), roughnessMap: tex('04_Nomade_Hull', 'Roughness', [2, 2]), aoMap: tex('04_Nomade_Hull', 'AO', [2, 2]), color: '#a39d94', roughness: 0.9, metalness: 0.2 });
+  const mech = pbr('06_Engine_Nacelle_Metal', [1, 2]);            // exposed machinery, struts, engine shrouds inner
+  const dark = pbr('05_Nomade_Ceramic_Composite', [2, 2], { color: '#5a5f66' }); // dark composite underside
+  const gold = new THREE.MeshStandardMaterial({ color: '#c9962e', metalness: 1, roughness: 0.3 });
   const copper = new THREE.MeshStandardMaterial({ color: '#b5662f', metalness: 1, roughness: 0.35 });
-  const glow = engineMat();
-  // spine: hexagonal core module
-  const spineG = new THREE.CylinderGeometry(0.55, 0.62, 3.0, 6); spineG.rotateX(Math.PI / 2);
-  const spine = new THREE.Mesh(spineG, plate); root.add(spine);
-  // cockpit module: tapered front with glass band
-  const noseG = new THREE.CylinderGeometry(0.18, 0.55, 1.3, 6); noseG.rotateX(-Math.PI / 2);
-  const nose = new THREE.Mesh(noseG, plate); nose.position.z = -2.1; root.add(nose);
-  const glass = new THREE.Mesh(new THREE.SphereGeometry(0.42, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), glassMat('08_Nomade_Cockpit_Glass', [1, 1], shipOptions.transmission, { emissiveIntensity: 0.5, depthWrite: true }));
-  glass.scale.set(1, 0.6, 1.6); glass.position.set(0, 0.42, -1.3); root.add(glass);
-  // side cargo/fuel pods (modular, offset asymmetrically)
-  const podG = new THREE.CapsuleGeometry(0.34, 1.4, 4, 12); podG.rotateX(Math.PI / 2);
-  [[-1.05, -0.1, 0.1], [1.05, -0.1, 0.3]].forEach(([x, y, z]) => { const p = new THREE.Mesh(podG, x < 0 ? plate : dark); p.position.set(x, y, z); root.add(p);
-    for (let k = -1; k <= 1; k++) { const band = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.04, 6, 16), steel); band.position.set(x, y, z + k * 0.5); root.add(band); } });
-  // struts & exposed pipes
-  const strutG = new THREE.BoxGeometry(1.1, 0.1, 0.18);
-  [-0.6, 0.6].forEach((z) => { const s = new THREE.Mesh(strutG, steel); s.position.set(-0.55, -0.05, z); root.add(s); const s2 = s.clone(); s2.position.x = 0.55; root.add(s2); });
-  const pipeCurve = new THREE.CatmullRomCurve3([new THREE.Vector3(0.3, 0.5, -0.8), new THREE.Vector3(0.45, 0.62, 0), new THREE.Vector3(0.35, 0.5, 1.2)]);
-  const pipe = new THREE.Mesh(new THREE.TubeGeometry(pipeCurve, 16, 0.06, 6), copper); root.add(pipe);
-  const pipe2 = pipe.clone(); pipe2.scale.x = -1; root.add(pipe2);
-  // stabiliser fins (swept, small)
-  const finShape = new THREE.Shape(); finShape.moveTo(0, 0); finShape.lineTo(1.5, 0.35); finShape.lineTo(1.6, 0.6); finShape.lineTo(0, 0.5);
-  const finG = new THREE.ExtrudeGeometry(finShape, { depth: 0.06, bevelEnabled: false }); finG.rotateX(Math.PI / 2);
-  const finL = new THREE.Mesh(finG, dark); finL.position.set(0.4, 0.05, 1.0); finL.rotation.y = 0.35; root.add(finL);
-  const finR = finL.clone(); finR.scale.x = -1; finR.position.x = -0.4; finR.rotation.y = -0.35; root.add(finR);
-  const tail = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.8, 0.9), dark); tail.position.set(0, 0.7, 1.2); tail.rotation.x = -0.35; root.add(tail);
-  // antenna mast
-  const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.2), steel); ant.position.set(-0.3, 0.8, -0.3); ant.rotation.z = 0.2; root.add(ant);
-  const tip = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 6), new THREE.MeshBasicMaterial({ color: '#ff5533' })); tip.position.set(-0.42, 1.38, -0.3); root.add(tip);
-  // twin engine nacelles
-  const nacG = new THREE.CylinderGeometry(0.32, 0.4, 1.2, 12); nacG.rotateX(Math.PI / 2);
-  [-0.55, 0.55].forEach((x) => {
-    const n = new THREE.Mesh(nacG, steel); n.position.set(x, 0.15, 1.75); root.add(n);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.05, 6, 20), copper); ring.position.set(x, 0.15, 1.3); root.add(ring);
-    const core = new THREE.Mesh(new THREE.CircleGeometry(0.3, 14), glow); core.position.set(x, 0.15, 2.36); root.add(core);
-    const f = flame(2.4, 0.28); f.position.set(x, 0.15, 2.4); root.add(f); flames.push(f);
-    const sp = flameSprite(0.8); sp.position.set(x, 0.15, 2.8); root.add(sp); sprites.push(sp);
-  });
+  const crate = new THREE.MeshStandardMaterial({ color: '#8a5a22', metalness: 0.6, roughness: 0.55 });
+  const cyan = new THREE.MeshStandardMaterial({ color: '#04161c', emissive: '#38e8ff', emissiveIntensity: 2.6 });
+  const orange = new THREE.MeshStandardMaterial({ color: '#1a0800', emissive: '#ff6a1a', emissiveIntensity: 2.6 });
+  const add = (g: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0) => { const me = new THREE.Mesh(g, m); me.position.set(x, y, z); root.add(me); return me; };
+
+  // main hull: beak nose → cockpit section → body → tapered stern
+  add(loft([[-3.3, 0.05, 0.04, -0.05], [-2.7, 0.32, 0.18, 0.0], [-1.9, 0.55, 0.36, 0.08], [-0.9, 0.7, 0.46, 0.12], [0.3, 0.72, 0.5, 0.1], [1.4, 0.62, 0.42, 0.06], [2.3, 0.4, 0.3, 0.04]]), paint);
+  // lower "mandible" under the beak + dark belly
+  add(loft([[-3.0, 0.04, 0.03, -0.28], [-2.3, 0.28, 0.1, -0.3], [-1.2, 0.48, 0.16, -0.34], [0.0, 0.5, 0.16, -0.4], [1.6, 0.4, 0.14, -0.36]]), dark);
+  // glazed cockpit canopy with frame bars
+  add(loft([[-2.45, 0.08, 0.04, 0.24], [-2.0, 0.34, 0.2, 0.36], [-1.2, 0.42, 0.26, 0.46], [-0.6, 0.36, 0.2, 0.46]], 0.5), glassMat('08_Nomade_Cockpit_Glass', [1, 1], shipOptions.transmission, { emissiveIntensity: 0.4, depthWrite: true, color: '#9fd8ff' }));
+  for (const z of [-1.95, -1.5, -1.05]) add(new THREE.BoxGeometry(0.72, 0.04, 0.05), mech, 0, 0.58 + (z + 2) * 0.04, z);
+  add(new THREE.BoxGeometry(0.04, 0.05, 1.5), mech, 0, 0.64, -1.45);
+  // dorsal spine module and raised sensor block
+  add(loft([[-0.6, 0.3, 0.12, 0.6], [0.2, 0.36, 0.18, 0.66], [1.3, 0.3, 0.14, 0.6], [1.8, 0.16, 0.08, 0.55]]), paint);
+  add(new THREE.BoxGeometry(0.5, 0.22, 0.6), mech, 0, 0.86, 0.5);
+  add(new THREE.CylinderGeometry(0.012, 0.02, 1.1, 5), gold, 0.18, 1.4, -0.1).rotation.x = 0.15; // antenna
+  // exposed mechanical midsection: pipes, gold pistons, cargo crate
+  for (const side of [-1, 1]) {
+    const pipe = new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(side * 0.7, -0.05, -0.6), new THREE.Vector3(side * 0.85, -0.1, 0.2), new THREE.Vector3(side * 0.78, 0.0, 1.0)]), 14, 0.05, 6);
+    add(pipe, copper);
+    for (const z of [-0.2, 0.35]) { const p = add(new THREE.CylinderGeometry(0.05, 0.05, 0.6, 8), gold, side * 0.78, 0.18, z); p.rotation.z = Math.PI / 2; add(new THREE.CylinderGeometry(0.08, 0.08, 0.18, 8), mech, side * 0.55, 0.18, z).rotation.z = Math.PI / 2; }
+  }
+  add(new THREE.BoxGeometry(0.42, 0.34, 0.6), crate, -0.92, -0.32, 0.4);
+  add(new THREE.BoxGeometry(0.44, 0.06, 0.62), mech, -0.92, -0.13, 0.4);
+  // emissive accents: cyan side strips, orange chin strip
+  for (const side of [-1, 1]) { add(new THREE.BoxGeometry(0.02, 0.05, 1.2), cyan, side * 0.69, -0.05, -1.4); add(new THREE.BoxGeometry(0.02, 0.04, 0.5), cyan, side * 0.73, 0.2, 0.9); }
+  add(new THREE.BoxGeometry(0.5, 0.03, 0.03), orange, 0, -0.42, -1.6);
+  // swept rear wings angled up, with red tips (livery) and small tail fins
+  const wingShape = new THREE.Shape(); wingShape.moveTo(0, 0); wingShape.lineTo(1.9, 0.7); wingShape.lineTo(2.15, 1.15); wingShape.lineTo(1.7, 1.15); wingShape.lineTo(0, 0.9);
+  const wingG = new THREE.ExtrudeGeometry(wingShape, { depth: 0.06, bevelEnabled: false }); wingG.rotateX(Math.PI / 2);
+  const wl = add(wingG, paint, 0.35, 0.22, 1.0); wl.rotation.z = 0.22; wl.rotation.y = 0.05;
+  const wr = add(wingG.clone(), paint, -0.35, 0.22, 1.0); wr.scale.x = -1; wr.rotation.z = -0.22; wr.rotation.y = -0.05;
+  for (const side of [-1, 1]) { const f = add(new THREE.BoxGeometry(0.05, 0.55, 0.7), paint, side * 0.32, 0.6, 1.9); f.rotation.x = -0.45; f.rotation.z = side * -0.2; }
+  // twin pod engines on struts: octagonal livery shroud, mechanical inner, cyan intake + exhaust cores
+  for (const side of [-1, 1]) {
+    const x = side * 1.55;
+    const shroud = new THREE.CylinderGeometry(0.42, 0.46, 1.7, 8, 1, true); shroud.rotateX(Math.PI / 2); add(shroud, paint, x, -0.05, 1.5).rotation.z = Math.PI / 8;
+    const inner = new THREE.CylinderGeometry(0.34, 0.3, 1.8, 12); inner.rotateX(Math.PI / 2); add(inner, mech, x, -0.05, 1.5);
+    const cowl = new THREE.CylinderGeometry(0.3, 0.44, 0.5, 8); cowl.rotateX(-Math.PI / 2); add(cowl, paint, x, -0.05, 0.45).rotation.z = Math.PI / 8;
+    const intake = new THREE.TorusGeometry(0.24, 0.05, 6, 20); add(intake, cyan, x, -0.05, 0.2);
+    add(new THREE.CircleGeometry(0.18, 16), cyan, x, -0.05, 0.19).rotation.y = Math.PI;
+    const ring = new THREE.TorusGeometry(0.33, 0.05, 6, 24); add(ring, cyan, x, -0.05, 2.36);
+    add(new THREE.CircleGeometry(0.28, 20), cyan, x, -0.05, 2.38);
+    for (const y of [-0.2, 0.12]) add(new THREE.BoxGeometry(1.0, 0.07, 0.35), mech, side * 1.05, y, 1.1);
+    add(new THREE.BoxGeometry(0.05, 0.05, 1.3), cyan, x + side * 0.45, -0.05, 1.5);
+    const f = flame(2.4, 0.26); f.position.set(x, -0.05, 2.4); root.add(f); flames.push(f);
+    const sp = flameSprite(0.8); sp.position.set(x, -0.05, 2.8); root.add(sp); sprites.push(sp);
+  }
   const shield = shieldMesh(3.2, '#6fe8ff'); root.add(shield);
   return { root, flames, shield, sprites };
 }

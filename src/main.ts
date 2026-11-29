@@ -283,7 +283,7 @@ class Game {
     sh.uniforms.k.value = k; sh.uniforms.t.value = t; const pop = r.shielded ? 1 + Math.max(0, 0.3 - elapsed) * 1.5 : 1; m.shield.scale.set(pop, 0.55 * pop, pop); m.shield.visible = k > 0;
     // exhaust trails & particles
     const rot = new THREE.Matrix4().extractRotation(m.root.matrix); const back = this.v3.set(0, 0, 1).applyMatrix4(rot); const right = this.v4.set(1, 0, 0).applyMatrix4(rot);
-    const trails = this.trails[st.id]; const offs = st.id === 'ark' ? [[-1.4, 4.6], [1.4, 4.6]] : [[-0.55, 2.6], [0.55, 2.6]];
+    const trails = this.trails[st.id]; const offs = st.id === 'ark' ? [[-1.4, 4.6], [1.4, 4.6]] : [[-1.55, 2.6], [1.55, 2.6]];
     trails.forEach((tr, i) => {
       const lp = new THREE.Vector3(offs[i][0], 0.1, offs[i][1]).applyMatrix4(m.root.matrix);
       tr.color.set(od ? '#ff7a1f' : r.boostLevel > 0.3 ? st.trail.boost : st.trail.color);
